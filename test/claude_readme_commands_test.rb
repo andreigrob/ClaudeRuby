@@ -1,0 +1,54 @@
+require "minitest/autorun"
+require "open3"
+require "rbconfig"
+require "shellwords"
+require "tmpdir"
+require "claude_rb"
+
+# Runs every `ruby -rclaude_rb -e` command line of CLAUDE_README.md, and the Commit example,
+# so the API sections cannot drift from the code.
+class ClaudeReadmeCommandsTest < Minitest::Test
+  ROOT = File.expand_path("..", __dir__)
+  LIBRARY = File.join(ROOT, "lib")
+  GUIDE = ClaudeRuby::Text.read(File.join(ROOT, "CLAUDE_README.md"))
+  COMMAND = /^ruby -rclaude_rb -e .*$/
+  FIXTURES = {
+    "path/to/file" => "old text\n",
+    "docs/design.md" => "```mermaid\nclassDiagram\n  A <|-- B\n```\n",
+    "diagram.mmd" => "classDiagram\n  C <|-- D\n"
+  }.freeze
+
+  def run_command(line)
+    Dir.mktmpdir do |dir|
+      FIXTURES.each { |name, text| ClaudeRuby::Text.write(File.join(dir, name), text) }
+      _ruby, *args = Shellwords.split(line)
+      output, error, status = Open3.capture3(RbConfig.ruby, "-I", LIBRARY, *args, chdir: dir)
+      assert status.success?, "#{line}\nfailed: #{error}"
+      yield output, dir
+    end
+  end
+
+  def test_the_guide_has_the_two_command_lines
+    assert_equal 2, GUIDE.scan(COMMAND).size, "Update this test when a command line is added or removed."
+  end
+
+  def test_one_line_edit_replaces_the_text
+    run_command(GUIDE[COMMAND]) do |_output, dir|
+      assert_equal "new text\n", ClaudeRuby::Text.read(File.join(dir, "path/to/file"))
+    end
+  end
+
+  def test_uml_check_command_counts_the_diagrams
+    skip "mmdc is not installed" unless system(ClaudeRuby::Uml::Mmdc::COMMAND, "--version", out: File::NULL, err: File::NULL)
+    run_command(GUIDE.scan(COMMAND).find { _1.include?("Uml.check") }) do |output, _dir|
+      assert_equal "2 diagrams pass\n", output
+    end
+  end
+
+  def test_commit_example_prints_no_findings
+    example = GUIDE[/^## Commit\n.*?^```ruby\n(.*?)^```\n/m, 1]
+    output, error, status = Open3.capture3(RbConfig.ruby, "-I", LIBRARY, "-e", example)
+    assert status.success?, error
+    assert_equal "0\n", output
+  end
+end

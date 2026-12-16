@@ -1,0 +1,33 @@
+require "minitest/autorun"
+require "claude_rb"
+
+class WordsTest < Minitest::Test
+  def findings(text, rules: ClaudeRuby::Words::RULES.keys)
+    ClaudeRuby::Words.findings(text, rules:).map { |finding| [finding.rule, finding.line, finding.excerpt] }
+  end
+
+  def test_finds_first_person_words_by_line
+    assert_equal [[:first_person, 1, "I"], [:first_person, 3, "our"]], findings("I fixed it.\nThe fix works.\nSee our notes.")
+  end
+
+  def test_ignores_code_spans_and_fenced_blocks
+    assert_empty findings("Set `I` and `we` here.\n```ruby\nwe = I + my\n```\n")
+  end
+
+  def test_reads_i_slash_o_as_a_term
+    assert_empty findings("The I/O layer stays.")
+  end
+
+  def test_finds_attribution_lines
+    assert_equal [[:attribution, 3, "Co-Authored-By:"]], findings("fix: x\n\nCo-Authored-By: Someone <a@b.c>")
+  end
+
+  def test_finds_placeholders
+    assert_equal [[:placeholder, 1, "#FOLLOWUP"]], findings("Follow-up: #FOLLOWUP")
+  end
+
+  def test_checks_only_the_named_rules
+    assert_empty findings("I left a TODO.", rules: [])
+    assert_equal [[:placeholder, 1, "TODO"]], findings("I left a TODO.", rules: [:placeholder])
+  end
+end

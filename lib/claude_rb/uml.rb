@@ -1,0 +1,64 @@
+require_relative "text"
+require_relative "uml/errors"
+require_relative "uml/mmdc"
+require_relative "uml/diagram"
+require_relative "uml/review"
+
+# Facade: renders Mermaid diagrams with the Mermaid CLI to prove that they parse,
+# and reviews class diagrams for dependency cycles and size limits.
+module ClaudeRuby
+  module Uml
+    FENCE = /^```mermaid[ \t]*\n(.*?)^```[ \t]*$/m
+
+    # The diagram bodies of the ```mermaid fences in Markdown text. O(n) in the text length.
+    def self.blocks(text)
+      text.scan(FENCE).flatten
+    end
+
+    # A .mmd file is one diagram; any other file holds diagrams in ```mermaid fences.
+    def self.diagrams(path)
+      text = ClaudeRuby::Text.read(path)
+      File.extname(path) == ".mmd" ? [text] : blocks(text)
+    end
+
+    # Renders every diagram of every path, and returns how many were checked.
+    # Raises RenderError naming the file and the diagram number on the first one that does not render.
+    def self.run(paths, renderer: Mmdc)
+      each_diagram(paths) { |path, number, source| render(path, number, source, renderer) }
+    end
+
+    # Renders every diagram, then reviews every class diagram. Returns how many diagrams were checked.
+    # Raises DesignError with every finding, by file and diagram number.
+    def self.check(paths, renderer: Mmdc)
+      findings = []
+      count = each_diagram(paths) do |path, number, source|
+        render(path, number, source, renderer)
+        findings.concat(review(source).map { |finding| "#{path}, diagram #{number}: #{finding}" })
+      end
+      raise DesignError, findings.join("\n") unless findings.empty?
+
+      count
+    end
+
+    # The design findings of one diagram; only class diagrams are reviewed.
+    def self.review(source)
+      return [] unless Diagram.class_diagram?(source)
+
+      Review.findings(Diagram.parse(source))
+    end
+
+    def self.each_diagram(paths)
+      paths.flatten.sum do |path|
+        diagrams(path).each.with_index(1) { |source, number| yield path, number, source }.size
+      end
+    end
+    private_class_method :each_diagram
+
+    def self.render(path, number, source, renderer)
+      renderer.render(source)
+    rescue RenderError => e
+      raise RenderError, "#{path}, diagram #{number}: #{e.message}"
+    end
+    private_class_method :render
+  end
+end

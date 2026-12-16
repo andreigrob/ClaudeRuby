@@ -1,0 +1,11 @@
+#!/usr/bin/env ruby
+# claude_rb commit-msg FILE: checks a commit message, for use as a git commit-msg hook.
+require "claude_rb"
+
+command, path = ARGV
+abort "usage: claude_rb commit-msg FILE" unless command == "commit-msg" && path
+
+rules = ClaudeRuby::Commit.rules_from(".claude_rb.yml")
+findings = ClaudeRuby::Commit.new(ClaudeRuby::Text.read(path)).findings(rules)
+findings.each { |finding| warn "commit message, #{finding}" }
+exit(findings.empty? ? 0 : 1)

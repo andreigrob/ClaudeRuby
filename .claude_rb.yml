@@ -1,0 +1,3 @@
+# The commit-message rules of this repository (see CLAUDE_README.md, "Commit").
+commit:
+  rules: [conventional, length, blank_line, first_person, attribution]

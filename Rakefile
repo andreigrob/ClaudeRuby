@@ -1,0 +1,15 @@
+require "rake/testtask"
+require_relative "lib/claude_rb/version"
+
+Rake::TestTask.new(:test) do |task|
+  task.libs << "lib"
+  task.test_files = FileList["test/*_test.rb"]
+end
+
+desc "Build pkg/claude_rb-#{ClaudeRuby::VERSION}.gem"
+task :build do
+  mkdir_p "pkg"
+  sh "gem", "build", "claude_rb.gemspec", "--output", "pkg/claude_rb-#{ClaudeRuby::VERSION}.gem"
+end
+
+task default: :test

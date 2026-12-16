@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+      # The Mermaid CLI renders the diagrams; the tests that need it skip where it is missing.
+      # It runs on Windows only: headless Chrome on the Linux runners needs a sandbox setting mmdc is not given.
+      - if: runner.os == 'Windows'
+        run: npm install -g @mermaid-js/mermaid-cli
+      - run: bundle exec rake test
+      - run: bundle exec rake build

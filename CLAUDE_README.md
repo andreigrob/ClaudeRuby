@@ -1,0 +1,410 @@
+# ClaudeRuby guide
+
+The guide for writing Ruby scripts and editing files with the `claude_rb` gem (module `ClaudeRuby`). Load it with `require "claude_rb"` or `ruby -rclaude_rb`, once the gem is installed (`gem install claude_rb`) and on the gem path.
+
+## Using Ruby
+
+Ruby 4.0 is the language for scripts, data processing and file edits. `test/claude_readme_test.rb` runs every `ruby` block in this section.
+
+### Running scripts from Git Bash
+
+- For anything longer than one short edit, write a script file in the session scratchpad from a quoted heredoc. The quotes in `<<'RUBY'` stop bash from expanding `$`, backticks and backslashes. Then run the file.
+- Pass paths and values as arguments (`ARGV`). Do not paste them into the code.
+- Use `ruby -e '...'` only for one short line, in single quotes. Never put Ruby code that has double quotes inside bash double quotes: bash ends the string at the first inner quote and runs something else.
+- `ClaudeRuby::Text` accepts Git Bash paths (`/c/work/...`). Other Ruby code needs `C:/...` paths: use `cygpath -m` in bash, or `ClaudeRuby::Path.from` in Ruby.
+- Print only what the next step reads. Let errors end the script as exceptions, so the exit status is nonzero and the message says what went wrong.
+
+```sh
+cat > "$SCRATCH/rename.rb" <<'RUBY'
+require "claude_rb"
+
+path, old_name, new_name = ARGV
+ClaudeRuby::Text.edit(path) { |file| file.replace(old_name, new_name, count: 2) }
+RUBY
+ruby "$SCRATCH/rename.rb" src/app.rb OldName NewName
+```
+
+### Anchors, quotes and indentation
+
+- For an indented line, use `replace_line`. It matches the whole line whatever its indentation, and indents each line of the replacement like the matched line, so no spaces are counted by hand:
+
+```ruby
+require "claude_rb"
+
+ClaudeRuby::Text.edit("rules.md") do |file|
+  file.replace_line("- build objects with constructors.", <<~TEXT)
+    - build objects with constructors;
+    - use a factory function when it implements a design pattern.
+  TEXT
+end
+print ClaudeRuby::Text.read("rules.md")
+```
+
+- For other edits, copy the anchor from `grep -n` output, or from `cat -A` when blanks matter. Do not write an anchor from memory: one wrong space makes it miss.
+- `<<~` removes the common indentation of a heredoc. Text that must start indented goes through `replace_line`, or gets its indent written into a plain string.
+- `'\n'` is a backslash and an `n`. `"\n"` and heredocs give a newline. Write an anchor that contains the two characters `\n` of source code with `'...'` or `%q(...)`.
+- Inside `ruby -e '...'`, use `%q(...)` (literal) or `%Q(...)` (interpolated) instead of quotes, so the shell's single quotes stay closed.
+- A quoted heredoc (`<<~'TEXT'`) keeps `#{}` and backslashes literal. An unquoted one interpolates.
+- When the library refuses an anchor, nothing was written. Read the reported count, look at the lines with `grep -n`, fix the anchor or `count:`, and run the script again. Do not shorten the anchor until it matches somewhere else.
+
+### Script style
+
+The clean-code rules apply to scripts too:
+- Write small methods with names that state their intent. Put fixed data in constants.
+- Raise `ClaudeRuby::EditError` or `ArgumentError` with what went wrong and how to fix it. Use `abort` only in a one-line `-e`.
+- Do not use flag arguments. Use keyword arguments for options.
+- Ruby 4.0 moved some former default gems, such as `csv`, to bundled gems. On a `LoadError`, run `gem install <name>`.
+- Test shared code with minitest: one concept per test, `Dir.mktmpdir` for files, and a mutant run that proves each new check fails without the code it tests.
+- After edits, run `ClaudeRuby::Text.lf!(paths)`, `git diff --stat` and `git ls-files --eol`.
+
+```ruby
+require "claude_rb"
+
+# Raises the patch number of every release heading in a changelog.
+RELEASE_HEADING = /^## (\d+)\.(\d+)\.(\d+)$/
+
+def next_patch(match)
+  major, minor, patch = match.captures.map(&:to_i)
+  "## #{major}.#{minor}.#{patch + 1}"
+end
+
+ClaudeRuby::Text.edit("CHANGELOG.md") do |file|
+  file.replace(RELEASE_HEADING, count: 2) { |match| next_patch(match) }
+end
+```
+
+### Data processing
+
+Use the standard library: `json` and `yaml` are default gems, and `csv` is an installed bundled gem. Read and write through `ClaudeRuby::Text`, so the bytes and newlines stay right.
+
+```ruby
+require "json"
+require "claude_rb"
+
+data = JSON.parse(ClaudeRuby::Text.read("data.json"))
+data["items"].each { |item| item["size"] *= 2 }
+ClaudeRuby::Text.write("data.json", JSON.pretty_generate(data) + "\n")
+```
+
+```ruby
+require "yaml"
+require "claude_rb"
+
+config = YAML.safe_load(ClaudeRuby::Text.read("config.yml"))
+puts config.fetch("name")
+```
+
+```ruby
+require "csv"
+require "claude_rb"
+
+rows = CSV.parse(ClaudeRuby::Text.read("table.csv"), headers: true)
+puts rows.sum { |row| row["count"].to_i }
+```
+
+For `gh` and other JSON output, ask for the fields with `--json`, and read them from standard input:
+
+```sh
+gh pr list --repo OWNER/REPO --json number,title |
+  ruby -rjson -e 'JSON.parse($stdin.read).each { |pr| puts "#{pr["number"]} #{pr["title"]}" }'
+```
+
+Read a large file one line at a time, and do not load it whole. A session transcript (`.jsonl`, tens of MB) has one JSON value per line:
+
+```ruby
+require "json"
+
+tool_calls = 0
+File.foreach("events.jsonl", chomp: true) do |line|
+  tool_calls += 1 if JSON.parse(line)["type"] == "tool_use"
+end
+puts tool_calls
+```
+
+## Text
+
+`ClaudeRuby::Text` edits UTF-8 text files the safe way:
+- it reads and writes bytes (`binread`, `binwrite`), so Windows text mode never adds CR;
+- it writes LF only, and turns CRLF in new text into LF;
+- every anchor must occur exactly `count:` times (default 1), or `EditError` names the file, the anchor and the count;
+- replacement text is literal: `\1`, `\\` and `\&` are not expanded;
+- all changes in one `edit` block are written once, at the end; if one fails, the file is unchanged;
+- it refuses to edit a file that already contains CR, because converting committed line endings is forbidden;
+- it accepts Git Bash paths such as `/c/work/...`.
+
+One edit from Git Bash:
+
+```sh
+ruby -rclaude_rb -e 'ClaudeRuby::Text.edit(ARGV[0]) { |f| f.replace("old text", "new text") }' path/to/file
+```
+
+Several edits in a script:
+
+```ruby
+require "claude_rb"
+
+ClaudeRuby::Text.edit(ARGV[0]) do |file|
+  file.replace("x = 1", "x = 2", count: 3)
+  file.replace(/Version (\d+)/) { |match| "Version #{match[1].to_i + 1}" }
+  file.insert_after("## Usage\n", "\nNew paragraph.\n")
+  file.insert_before("## License", "## Credits\n\nText.\n\n")
+  file.delete("obsolete line\n")
+  file.replace_line("- old item", "- new item") # whole line, keeps its indentation
+end
+
+ClaudeRuby::Text.create("docs/new.md", text)  # fails if the file exists; creates folders
+ClaudeRuby::Text.write("out/report.md", text) # creates or replaces the whole file
+ClaudeRuby::Text.read("src/app.rb")           # UTF-8 String, bytes as stored
+ClaudeRuby::Text.lf!("a.md", "b.md")             # raises if a file contains CR
+```
+
+### Without the library
+
+Code that cannot use `ClaudeRuby::Text` (for example, a project's own scripts) follows the same rules directly:
+- Write LF, never CRLF. On Windows, Ruby's text mode turns `\n` into `\r\n`, so `ruby -i`, `ruby -p`, `File.write`, `IO.write` and `File.open(path, "w")` write CRLF. Write with `File.binwrite(path, text)` or `File.open(path, "wb")`, and turn CRLF in text from other sources into LF first: `text.gsub("\r\n", "\n")`.
+- Read with `File.binread(path).force_encoding("UTF-8")`. Binary mode keeps the bytes, and UTF-8 lets patterns match non-ASCII text.
+- Before a replacement, check `text.scan(old).size == 1`, and stop if it is not. Replace with the block form, `text.sub(old) { new_text }`, because a replacement string expands `\1`, `\\` and `\&`.
+- Keep the file's encoding, and do not add a byte order mark.
+- After an edit, `git diff --stat` shows only the intended lines, and new files show `i/lf w/lf` in `git ls-files --eol`. For a file that is not tracked, `grep -c $'\r'` prints 0.
+
+## Uml
+
+`ClaudeRuby::Uml` proves that Mermaid diagrams render, with the Mermaid CLI (`mmdc`), and reviews class diagrams for an elegant design. A Markdown file is checked fence by fence (```` ```mermaid ````), and a `.mmd` file as one diagram:
+
+```sh
+ruby -rclaude_rb -e 'puts "#{ClaudeRuby::Uml.check(ARGV)} diagrams pass"' docs/design.md diagram.mmd
+```
+
+- `check` renders every diagram, then reviews every `classDiagram`. It raises `ClaudeRuby::Uml::RenderError` for a diagram that does not render, and `ClaudeRuby::Uml::DesignError` with every design finding, by file and diagram number. `run` only renders.
+- The review reads each relation as "from depends on to" (`A <|-- B`: B depends on A; `A ..> B`: A depends on B), and finds:
+  - dependency cycles, over all relations (Tarjan's algorithm, O(V + E));
+  - a dependency from a type in a lower layer on a type in a higher one, over all relations (O(L + E));
+  - more than 7 public members in one type (`-`, `#` and `~` members are not counted);
+  - more than 4 outgoing dependencies from one type; inheritance (`<|--`) and interface realization (`<|..`) are not counted.
+  - a method declared by types that share no base type (DRY): the same signature in two inheritance families, found by union-find, O(M + E α(V)); fields are not compared.
+- The number of types is not limited: many small types are fine when they make the code more elegant.
+- Layers are named in Mermaid comments, from the top layer down: `%% layer <Name>: <Type>, <Type>`. A type may depend on its own layer and on lower layers. Types in no layer are not checked, and a type in two layers is a finding.
+- A limit breach is accepted when the diagram states why, in a Mermaid comment: `%% allow members <Type>: <reason>`, `%% allow dependencies <Type>: <reason>`. A duplicate method is accepted with `%% allow duplicates <method>: <reason>`. A cycle or a layer finding cannot be accepted.
+- The CLI is a global npm package: `npm install -g @mermaid-js/mermaid-cli`.
+
+## Commit
+
+`ClaudeRuby::Commit` checks a commit message against the rules a repository chooses. `Words` holds the text rules that commits and GitHub drafts share: first person outside code, attribution lines, and placeholders (`#FOLLOWUP`, `TODO`, `TBD`, `XXX`).
+
+```ruby
+require "claude_rb"
+
+message = ClaudeRuby::Commit.new("fix(text): keep CR out of new files\n\nThe buffer turns CRLF into LF.\n")
+puts message.findings(ClaudeRuby::Commit::RULES).size
+```
+
+- The rules are `conventional` (a `type(scope)!: summary` subject), `length` (at most 72 characters), `blank_line` (after the subject), `first_person` and `attribution`.
+- A repository names its rules in `.claude_rb.yml`; without the file, every rule except `attribution` applies:
+
+```yaml
+commit:
+  rules: [conventional, length, blank_line, first_person, attribution]
+```
+
+- As a git hook, in a repository: `printf '#!/bin/sh\nexec claude_rb commit-msg "$1"\n' > .git/hooks/commit-msg`. The hook prints each finding and stops the commit.
+
+## GitHub
+
+`Draft`, `PR` and `Issue` prepare and send GitHub text through `Gh`, the one boundary around the `gh` CLI. No method asks the user: show the text that `preview` or `Draft#text` returns, ask, and only then call a method that sends.
+
+```ruby
+require "claude_rb"
+
+draft = ClaudeRuby::Draft.read("drafts/pr-body.md")            # all Words rules
+draft.findings                                                  # => [] when the draft is clean
+pr = ClaudeRuby::PR.new("owner/repo", 42)
+preview = pr.preview(draft)                                     # text, removed and added lines; sends nothing
+pr.update(draft)                                                # PATCH, then reads the body back and compares
+pr.threads.reject(&:resolved).each do |thread|
+  pr.reply(thread, ClaudeRuby::Draft.new("Fixed in abc1234."))
+  pr.resolve(thread)
+end
+filed = ClaudeRuby::Issue.file("owner/repo", "Proposal: one table", draft, labels: %w[P2])
+filed.missing_labels                                            # labels GitHub refused, to report
+```
+
+- `Draft.new(text, rules:)` takes the `Words` rules that apply. A repository that adds attribution lines to its pull requests leaves `:attribution` out.
+- `update`, `reply` and `Issue.file` refuse a draft with findings (`Draft::Error`, every finding listed) and send nothing.
+- `Gh::Error` names the command and the message from `gh`; `update` raises it too when the body read back differs from the draft.
+
+## Architecture
+
+The parts are independent of each other, except that `Uml` reads files through `Text`.
+
+`Text`: scripts call `Text`, which yields a `Buffer` to the edit block.
+
+```mermaid
+classDiagram
+  class Text {
+    +read(path) String
+    +edit(path)
+    +create(path, text)
+    +write(path, text)
+    +lf!(paths)
+  }
+  class Buffer {
+    +text String
+    +replace(anchor, replacement, count)
+    +replace_line(line, replacement, count)
+    +insert_after(anchor, addition, count)
+    +insert_before(anchor, addition, count)
+    +delete(anchor, count)
+  }
+  class Lf {
+    +lf(text) String
+  }
+  class Path {
+    +from(path) String
+  }
+  class EditError
+  Text ..> Buffer : yields
+  Text ..> Path : converts paths
+  Text ..> Lf : writes LF
+  Text ..> EditError : raises
+  Buffer ..> Lf : new text
+  Buffer ..> EditError : raises
+  StandardError <|-- EditError
+```
+
+`Uml`: the `ClaudeRuby::Uml` facade renders through the `Mmdc` boundary, which tests replace with a fake renderer, and reviews through `Diagram` and `Review`.
+
+```mermaid
+classDiagram
+  %% allow dependencies Uml: facade over the renderer, the parser, the review and the file reader
+  %% layer Facade: Uml
+  %% layer Review: Review
+  %% layer Model: Diagram, Mmdc
+  %% layer Errors: RenderError, DesignError
+  class Uml {
+    +blocks(text) Array
+    +diagrams(path) Array
+    +run(paths, renderer) Integer
+    +check(paths, renderer) Integer
+    +review(source) Array
+  }
+  class Mmdc {
+    +render(source)
+  }
+  class Diagram {
+    +types Array
+    +members Hash
+    +edges Array
+    +layers Array
+    +parse(source)$ Diagram
+    +allowed?(rule, type) Boolean
+  }
+  class Review {
+    +findings(diagram)$ Array
+  }
+  class RenderError
+  class DesignError
+  Uml ..> Mmdc : renders
+  Uml ..> Diagram : parses
+  Uml ..> Review : reviews
+  Uml ..> Text : reads
+  Uml ..> RenderError : wraps
+  Uml ..> DesignError : raises
+  Mmdc ..> RenderError : raises
+  Review ..> Diagram : reads
+```
+
+`Commit` and the GitHub classes share the text rules of `Words`. `PR` and `Issue` reach GitHub only through `Gh`.
+
+```mermaid
+classDiagram
+  %% layer Workflow: PR, Issue, Commit
+  %% layer Text: Draft
+  %% layer Rules: Words, Gh
+  class Words {
+    +findings(text, rules)$ Array
+  }
+  class Commit {
+    +lines Array
+    +subject() String
+    +findings(rules) Array
+    +rules_from(path)$ Array
+  }
+  class Draft {
+    +text String
+    +rules Array
+    +read(path, rules)$ Draft
+    +findings() Array
+    +clean!() Draft
+  }
+  class Gh {
+    +run(args, input) String
+    +json(args) Hash
+  }
+  class PR {
+    +body() String
+    +preview(draft) Preview
+    +update(draft) String
+    +threads() Array
+    +reply(thread, draft)
+    +resolve(thread)
+  }
+  class Issue {
+    +file(repo, title, draft, labels, gh)$ Filed
+  }
+  Commit ..> Words : checks
+  Draft ..> Words : checks
+  PR ..> Draft : sends clean
+  PR ..> Gh : runs
+  Issue ..> Draft : sends clean
+  Issue ..> Gh : runs
+```
+
+`PR.update` sends a clean draft and proves that GitHub stored it:
+
+```mermaid
+sequenceDiagram
+  participant Agent
+  participant PR
+  participant Draft
+  participant Gh
+  Agent->>PR: preview(draft)
+  PR->>Gh: api repos/o/r/pulls/N
+  PR-->>Agent: text, removed, added
+  Note over Agent: show the text, ask the user
+  Agent->>PR: update(draft)
+  PR->>Draft: clean!, else raise Draft::Error
+  PR->>Gh: api -X PATCH -F body=@- (stdin)
+  PR->>Gh: api repos/o/r/pulls/N
+  alt body differs
+    PR-->>Agent: raise Gh::Error
+  end
+```
+
+`Text.edit` changes a file once, after all changes in the block succeed:
+
+```mermaid
+sequenceDiagram
+  participant Script
+  participant Text
+  participant Buffer
+  participant Disk
+  Script->>Text: edit(path) { |file| ... }
+  Text->>Disk: binread, UTF-8
+  Text->>Text: refuse CR
+  Text->>Buffer: new(path, text)
+  Text->>Script: yield buffer
+  Script->>Buffer: replace / replace_line / insert_* / delete
+  Buffer->>Buffer: check anchor count, else raise EditError
+  Script-->>Text: block returns
+  alt text changed
+    Text->>Disk: binwrite (LF)
+  end
+```
+
+## Tests
+
+```sh
+rake test   # or: for test in test/*_test.rb; do ruby -Ilib "$test"; done
+```
+
+Change a helper only together with a test for the change.
