@@ -13,7 +13,13 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout initializes a SHA-1 repository, which cannot fetch from this SHA-256 one.
+      - name: Check out
+        shell: bash
+        run: |
+          git init --quiet --object-format=sha256 .
+          git fetch --quiet --depth 1 "https://github.com/${{ github.repository }}" "${{ github.sha }}"
+          git checkout --quiet --detach FETCH_HEAD
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "4.0"
