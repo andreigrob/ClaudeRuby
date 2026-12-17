@@ -127,6 +127,7 @@ puts tool_calls
 - it reads and writes bytes (`binread`, `binwrite`), so Windows text mode never adds CR;
 - it writes LF only, and turns CRLF in new text into LF;
 - every anchor must occur exactly `count:` times (default 1), or `EditError` names the file, the anchor and the count;
+- an anchor is a String or a Regexp; anything else, such as the `nil` from a `text[/pattern/]` that found nothing, raises `ArgumentError` with the file name;
 - replacement text is literal: `\1`, `\\` and `\&` are not expanded;
 - all changes in one `edit` block are written once, at the end; if one fails, the file is unchanged;
 - it refuses to edit a file that already contains CR, because converting committed line endings is forbidden;

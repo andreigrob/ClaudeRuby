@@ -37,6 +37,13 @@ class TextTest < Minitest::Test
     assert_equal "one\n", bytes(path)
   end
 
+def test_nil_anchor_names_the_file_and_writes_nothing
+  path = file_with("one\n")
+  error = assert_raises(ArgumentError) { Text.edit(path) { |file| file.insert_after(file.text[/missing/], "two\n") } }
+  assert_match(/#{Regexp.escape(path)}: the anchor is nil, not a String or Regexp/, error.message)
+  assert_equal "one\n", bytes(path)
+end
+
   def test_repeated_anchor_raises
     path = file_with("x\nx\n")
     assert_raises(EditError) { Text.edit(path) { |file| file.replace("x", "y") } }

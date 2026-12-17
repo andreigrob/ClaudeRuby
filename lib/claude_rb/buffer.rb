@@ -56,6 +56,10 @@ module ClaudeRuby
     end
 
     def require_count(anchor, expected)
+      unless anchor.is_a?(String) || anchor.is_a?(Regexp)
+        raise ArgumentError, "#{@path}: the anchor is #{anchor.inspect}, not a String or Regexp. " \
+                             "A lookup such as text[/pattern/] returns nil when nothing matches; check the pattern."
+      end
       raise ArgumentError, "The anchor is empty; give text that occurs in the file." if anchor == ""
 
       found = @text.scan(anchor).size

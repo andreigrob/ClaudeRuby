@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- `Buffer` refuses an anchor that is not a String or Regexp, such as the `nil` that `text[/pattern/]` returns when nothing matches. It raises `ArgumentError` with the file name, instead of a `TypeError` from inside `String#scan`.
+
 ## 0.1.0
 
 First release.
