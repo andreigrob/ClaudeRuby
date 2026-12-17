@@ -45,6 +45,20 @@ class ClaudeReadmeCommandsTest < Minitest::Test
     end
   end
 
+  def stdout_crs(script)
+    output, _error, _status = Open3.capture3(RbConfig.ruby, "-e", script, binmode: true)
+    output.count("\r")
+  end
+
+  def test_stdout_in_binary_mode_writes_lf
+    assert_equal 0, stdout_crs(%q($stdout.binmode; print "a\nb\n"))
+  end
+
+  def test_stdout_in_text_mode_writes_crlf_on_windows
+    skip "only Windows converts newlines on standard output" unless Gem.win_platform?
+    assert_equal 2, stdout_crs(%q(print "a\nb\n"))
+  end
+
   def test_commit_example_prints_no_findings
     example = GUIDE[/^## Commit\n.*?^```ruby\n(.*?)^```\n/m, 1]
     output, error, status = Open3.capture3(RbConfig.ruby, "-I", LIBRARY, "-e", example)

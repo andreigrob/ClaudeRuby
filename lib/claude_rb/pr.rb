@@ -21,6 +21,18 @@ module ClaudeRuby
     REPLY = "mutation($id: ID!, $body: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { id } } }"
     RESOLVE = "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
 
+    # Opens a pull request from head into base with a clean post, reads the body back, and returns the PR.
+    # Raises Gh::Error when GitHub stored a different body.
+    def self.open(repo, base:, head:, post:, gh: Gh.new)
+      Draft.new(post.title, rules: post.body.rules).clean!
+      url = gh.run("pr", "create", "--repo", repo, "--base", base, "--head", head, "--title", post.title, "--body-file", "-",
+                   input: post.body.clean!.text).strip
+      pr = new(repo, url[/\d+\z/].to_i, gh:)
+      raise Gh::Error, "The body of #{url} differs from the draft as stored." unless post.body.stored_as?(pr.body)
+
+      pr
+    end
+
     def initialize(repo, number, gh: Gh.new)
       @repo = repo
       @number = number
@@ -39,7 +51,7 @@ module ClaudeRuby
     def update(draft)
       @gh.run("api", path, "-X", "PATCH", "-F", "body=@-", input: draft.clean!.text)
       sent = body
-      raise Gh::Error, "The body of #{@repo}##{@number} differs from the draft after the update." unless sent.chomp == draft.text.chomp
+      raise Gh::Error, "The body of #{@repo}##{@number} differs from the draft after the update." unless draft.stored_as?(sent)
 
       sent
     end

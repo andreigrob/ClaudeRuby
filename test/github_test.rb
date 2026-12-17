@@ -1,5 +1,7 @@
 require "minitest/autorun"
 require "json"
+require "rbconfig"
+require "tmpdir"
 require "claude_rb"
 
 class GithubTest < Minitest::Test
@@ -75,14 +77,80 @@ class GithubTest < Minitest::Test
     assert_equal [["id=T1", "body=Fixed in abc1234."], ["id=T1"]], gh.calls.map { |args, _| args.grep(/\A(?:id|body)=/) }
   end
 
-  def test_issue_reports_labels_it_could_not_add
-    gh = FakeGh.new("https://github.com/o/r/issues/42\n", "", ClaudeRuby::Gh::Error.new("no permission"))
-    filed = ClaudeRuby::Issue.file("o/r", "Proposal: one table", ClaudeRuby::Draft.new("Body."), labels: %w[docs P2], gh:)
+  def post(body = "Body.") = ClaudeRuby::Draft::Post.new(title: "Proposal: one table", body: ClaudeRuby::Draft.new(body))
+
+  def test_issue_reads_the_body_back_and_reports_labels_it_could_not_add
+    gh = FakeGh.new("https://github.com/o/r/issues/42\n", body("Body.\n"), "", ClaudeRuby::Gh::Error.new("no permission"))
+    filed = ClaudeRuby::Issue.file("o/r", post, labels: %w[docs P2], gh:)
     assert_equal [42, "https://github.com/o/r/issues/42", ["P2"]], [filed.number, filed.url, filed.missing_labels]
     assert_equal "Body.", gh.calls.first.last
+    assert_equal %w[api repos/o/r/issues/42], gh.calls[1].first
+  end
+
+  def test_issue_raises_when_github_stored_another_body
+    gh = FakeGh.new("https://github.com/o/r/issues/42\n", body("Body.\r\n"))
+    assert_raises(ClaudeRuby::Gh::Error) { ClaudeRuby::Issue.file("o/r", post, gh:) }
   end
 
   def test_issue_checks_the_title
-    assert_raises(ClaudeRuby::Draft::Error) { ClaudeRuby::Issue.file("o/r", "TODO title", ClaudeRuby::Draft.new("Body."), gh: FakeGh.new) }
+    bad = ClaudeRuby::Draft::Post.new(title: "TODO title", body: ClaudeRuby::Draft.new("Body."))
+    assert_raises(ClaudeRuby::Draft::Error) { ClaudeRuby::Issue.file("o/r", bad, gh: FakeGh.new) }
+  end
+
+  def test_pr_open_sends_lf_and_reads_the_body_back
+    gh = FakeGh.new("https://github.com/o/r/pull/7\n", body("Fixes #6.\n"), body("Fixes #6.\n"))
+    pr = ClaudeRuby::PR.open("o/r", base: "main", head: "me:topic", post: post("Fixes #6.\r\n"), gh:)
+    assert_equal "Fixes #6.\n", pr.body
+    args, input = gh.calls.first
+    assert_equal %w[pr create --repo o/r --base main --head me:topic], args.first(8)
+    assert_equal "Fixes #6.\n", input
+  end
+
+  def test_pr_open_raises_when_github_stored_another_body
+    gh = FakeGh.new("https://github.com/o/r/pull/7\n", body("Fixes #6.\r\n"))
+    assert_raises(ClaudeRuby::Gh::Error) { ClaudeRuby::PR.open("o/r", base: "main", head: "me:topic", post: post("Fixes #6."), gh:) }
+  end
+
+  def test_draft_turns_crlf_into_lf
+    assert_equal "a\nb\n", ClaudeRuby::Draft.new("a\r\nb\r\n").text
+  end
+
+  def test_fill_replaces_each_placeholder_literally
+    draft = ClaudeRuby::Draft.new("Fixes #<issue>. See #<issue>.").fill("#<issue>", '#6580 \1', count: 2)
+    assert_equal 'Fixes #6580 \1. See #6580 \1.', draft.text
+  end
+
+  def test_fill_needs_the_exact_count
+    error = assert_raises(ClaudeRuby::Draft::Error) { ClaudeRuby::Draft.new("Fixes #<issue>.").fill("#<isue>", "#1") }
+    assert_match(/expected 1 of "#<isue>" in the draft, found 0/, error.message)
+  end
+
+  def test_post_read_takes_the_title_from_the_first_line
+    Dir.mktmpdir do |dir|
+      { "# Heading" => "Heading", "Title: Labelled" => "Labelled", "Plain" => "Plain" }.each do |first, title|
+        path = File.join(dir, "post.md")
+        ClaudeRuby::Text.write(path, "#{first}\r\n\r\n\r\nBody line.\r\n")
+        read = ClaudeRuby::Draft::Post.read(path)
+        assert_equal [title, "Body line.\n"], [read.title, read.body.text]
+      end
+    end
+  end
+
+  def test_a_crlf_source_file_reaches_github_as_lf
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "pr.md")
+      File.binwrite(path, "Title: docs: one table\r\n\r\nFixes #<issue>.\r\nSee #<issue>.\r\n")
+      post = ClaudeRuby::Draft::Post.read(path)
+      post = post.with(body: post.body.fill("#<issue>", "#6580", count: 2))
+      gh = FakeGh.new("https://github.com/o/r/pull/7\n", body("Fixes #6580.\nSee #6580.\n"))
+      ClaudeRuby::PR.open("o/r", base: "main", head: "me:topic", post:, gh:)
+      args, input = gh.calls.first
+      assert_equal ["docs: one table", "Fixes #6580.\nSee #6580.\n", 0], [args[args.index("--title") + 1], input, input.count("\r")]
+    end
+  end
+
+  def test_gh_sends_its_input_with_lf
+    count_cr = ClaudeRuby::Gh.new([RbConfig.ruby, "-e", "print STDIN.binmode.read.count(%Q(\\r))"])
+    assert_equal "0", count_cr.run(input: "a\r\nb\n")
   end
 end

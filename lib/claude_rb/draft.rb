@@ -1,10 +1,24 @@
+require_relative "lf"
 require_relative "text"
 require_relative "words"
 
 module ClaudeRuby
   # The text of an issue, a pull request body or a comment, checked before it is sent.
+  # A draft always holds LF newlines, whatever the newlines of its source.
   class Draft
     class Error < StandardError; end
+
+    # A title and a body, as an issue or a pull request needs them.
+    Post = Data.define(:title, :body) do
+      TITLE_LABEL = /\A(?:#+[ \t]*|Title:[ \t]*)/
+
+      # Reads a file whose first line is the title (a leading "# " or "Title: " is dropped)
+      # and whose next non-blank line starts the body. O(n) in the file length.
+      def self.read(path, rules: Words::RULES.keys)
+        first, rest = Lf.lf(Text.read(path)).split("\n", 2)
+        new(title: first.to_s.sub(TITLE_LABEL, "").strip, body: Draft.new(rest.to_s.sub(/\A(?:[ \t]*\n)+/, ""), rules:))
+      end
+    end
 
     attr_reader :text, :rules
 
@@ -12,7 +26,7 @@ module ClaudeRuby
 
     # `rules` names the Words rules that apply; a repository that allows attribution lines leaves that rule out.
     def initialize(text, rules: Words::RULES.keys)
-      @text = text
+      @text = Lf.lf(text)
       @rules = rules
     end
 
@@ -25,5 +39,17 @@ module ClaudeRuby
 
       self
     end
+
+    # A new draft with each placeholder replaced by value, used literally. Raises Error unless the
+    # placeholder occurs exactly count times, so a typo cannot leave a placeholder in a post. O(n).
+    def fill(placeholder, value, count: 1)
+      found = text.scan(placeholder).size
+      raise Error, "expected #{count} of #{placeholder.inspect} in the draft, found #{found}" unless found == count
+
+      Draft.new(text.gsub(placeholder) { value }, rules:)
+    end
+
+    # Whether GitHub stored this draft: the same bytes, apart from one trailing "\n" (chomp would also hide a CR).
+    def stored_as?(posted) = posted.to_s.delete_suffix("\n") == text.delete_suffix("\n")
   end
 end

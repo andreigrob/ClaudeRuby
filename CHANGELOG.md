@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+GitHub text is LF from the draft to GitHub, and every send is checked. A pull request body that was built with Ruby's standard output on Windows had reached GitHub with CRLF.
+
+- `Draft` stores LF, whatever the newlines of its source.
+- `Draft::Post.read(path)` reads a title (a leading `# ` or `Title: ` dropped) and a body from one file.
+- `Draft#fill(placeholder, value, count:)` replaces a placeholder literally, and raises unless it occurs exactly `count` times.
+- `PR.open(repo, base:, head:, post:)` opens a pull request and reads its body back.
+- `Issue.file(repo, post, labels:)` takes a `Draft::Post` (breaking: the title is no longer a separate argument) and reads the body back.
+- `Draft#stored_as?` compares the stored text byte for byte, apart from one trailing `\n`; `chomp` had also hidden a final CR.
+- `Gh` sends its input with LF, and takes the command as an argument, for tests.
+- `CLAUDE_README.md`: Ruby's standard output writes CRLF on Windows; check line endings by reading bytes in Ruby.
+
 ## 0.1.1
 
 - `Buffer` refuses an anchor that is not a String or Regexp, such as the `nil` that `text[/pattern/]` returns when nothing matches. It raises `ArgumentError` with the file name, instead of a `TypeError` from inside `String#scan`.

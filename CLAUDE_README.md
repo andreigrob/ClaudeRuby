@@ -12,6 +12,8 @@ Ruby 4.0 is the language for scripts, data processing and file edits. `test/clau
 - Pass paths and values as arguments (`ARGV`). Do not paste them into the code.
 - Use `ruby -e '...'` only for one short line, in single quotes. Never put Ruby code that has double quotes inside bash double quotes: bash ends the string at the first inner quote and runs something else.
 - `ClaudeRuby::Text` accepts Git Bash paths (`/c/work/...`). Other Ruby code needs `C:/...` paths: use `cygpath -m` in bash, or `ClaudeRuby::Path.from` in Ruby.
+- On Windows, Ruby's standard output is in text mode: `print`, `puts` and `$stdout.write` turn each `\n` into `\r\n`. Never build a file or a request body from Ruby's output through a pipe or a redirect. Write files with `ClaudeRuby::Text.write`, and pass text to other programs through `ClaudeRuby::Gh` or `Open3` (`stdin_data:` is binary). Where standard output must carry file content, call `$stdout.binmode` first.
+- Check line endings by reading bytes in Ruby (`File.binread(path).count("\r")`, or `JSON.parse(gh_output)` with the input in binary mode), not with `grep`, `tr` or `cat -A` on shell pipes, whose own conversions can hide CR.
 - Print only what the next step reads. Let errors end the script as exceptions, so the exit status is nonzero and the message says what went wrong.
 
 ```sh
@@ -211,27 +213,31 @@ commit:
 
 ## GitHub
 
-`Draft`, `PR` and `Issue` prepare and send GitHub text through `Gh`, the one boundary around the `gh` CLI. No method asks the user: show the text that `preview` or `Draft#text` returns, ask, and only then call a method that sends.
+`Draft`, `PR` and `Issue` prepare and send GitHub text through `Gh`, the one boundary around the `gh` CLI. Post GitHub text only through them, never from a body built in a shell pipeline: a draft always holds LF, `Gh` sends LF, and every method that sends reads the text back. No method asks the user: show the text that `preview` or `Draft#text` returns, ask, and only then call a method that sends.
 
 ```ruby
 require "claude_rb"
 
-draft = ClaudeRuby::Draft.read("drafts/pr-body.md")            # all Words rules
-draft.findings                                                  # => [] when the draft is clean
-pr = ClaudeRuby::PR.new("owner/repo", 42)
+issue = ClaudeRuby::Draft::Post.read("drafts/issue.md")         # title from line 1 ("# " or "Title: " dropped)
+issue.body.findings                                             # => [] when the draft is clean
+filed = ClaudeRuby::Issue.file("owner/repo", issue, labels: %w[P2])
+filed.missing_labels                                            # labels GitHub refused, to report
+post = ClaudeRuby::Draft::Post.read("drafts/pr.md")
+post = post.with(body: post.body.fill("#<issue>", "##{filed.number}", count: 2))
+pr = ClaudeRuby::PR.open("owner/repo", base: "main", head: "me:topic", post:)
+draft = ClaudeRuby::Draft.read("drafts/pr-body-v2.md")
 preview = pr.preview(draft)                                     # text, removed and added lines; sends nothing
 pr.update(draft)                                                # PATCH, then reads the body back and compares
 pr.threads.reject(&:resolved).each do |thread|
   pr.reply(thread, ClaudeRuby::Draft.new("Fixed in abc1234."))
   pr.resolve(thread)
 end
-filed = ClaudeRuby::Issue.file("owner/repo", "Proposal: one table", draft, labels: %w[P2])
-filed.missing_labels                                            # labels GitHub refused, to report
 ```
 
 - `Draft.new(text, rules:)` takes the `Words` rules that apply. A repository that adds attribution lines to its pull requests leaves `:attribution` out.
-- `update`, `reply` and `Issue.file` refuse a draft with findings (`Draft::Error`, every finding listed) and send nothing.
-- `Gh::Error` names the command and the message from `gh`; `update` raises it too when the body read back differs from the draft.
+- `Draft#fill(placeholder, value, count:)` replaces a placeholder literally, and raises `Draft::Error` unless it occurs exactly `count` times.
+- `PR.open`, `update`, `reply` and `Issue.file` refuse a draft with findings (`Draft::Error`, every finding listed) and send nothing.
+- `Gh::Error` names the command and the message from `gh`; `PR.open`, `update` and `Issue.file` raise it too when the body read back differs from the draft by any byte, a CR included.
 
 ## Architecture
 
@@ -319,8 +325,8 @@ classDiagram
 ```mermaid
 classDiagram
   %% layer Workflow: PR, Issue, Commit
-  %% layer Text: Draft
-  %% layer Rules: Words, Gh
+  %% layer Text: Post, Draft
+  %% layer Rules: Words, Gh, Lf
   class Words {
     +findings(text, rules)$ Array
   }
@@ -336,6 +342,13 @@ classDiagram
     +read(path, rules)$ Draft
     +findings() Array
     +clean!() Draft
+    +fill(placeholder, value, count) Draft
+    +stored_as?(posted) Boolean
+  }
+  class Post {
+    +title String
+    +body Draft
+    +read(path, rules)$ Post
   }
   class Gh {
     +run(args, input) String
@@ -348,12 +361,21 @@ classDiagram
     +threads() Array
     +reply(thread, draft)
     +resolve(thread)
+    +open(repo, base, head, post, gh)$ PR
   }
   class Issue {
-    +file(repo, title, draft, labels, gh)$ Filed
+    +file(repo, post, labels, gh)$ Filed
+  }
+  class Lf {
+    +lf(text)$ String
   }
   Commit ..> Words : checks
   Draft ..> Words : checks
+  Draft ..> Lf : stores LF
+  Post *-- Draft : body
+  Gh ..> Lf : sends LF
+  PR ..> Post : opens
+  Issue ..> Post : files
   PR ..> Draft : sends clean
   PR ..> Gh : runs
   Issue ..> Draft : sends clean
