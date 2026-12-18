@@ -185,6 +185,7 @@ ruby -rclaude_rb -e 'puts "#{ClaudeRuby::Uml.check(ARGV)} diagrams pass"' docs/d
   - more than 7 public members in one type (`-`, `#` and `~` members are not counted);
   - more than 4 outgoing dependencies from one type; inheritance (`<|--`) and interface realization (`<|..`) are not counted.
   - a method declared by types that share no base type (DRY): the same signature in two inheritance families, found by union-find, O(M + E α(V)); fields are not compared.
+- A label that Mermaid 13 renders as a Markdown link: `[text](target)` in any label of a state diagram, or in a flowchart Markdown string (`` "`…`" ``); `List[T](size)` shows as "ListT" with a link. Class, sequence and other flowchart labels stay text. Write `[` and `]` as `#91;` and `#93;`. The check reads the source, because the Mermaid CLI bundles Mermaid 12.4.1, which does not show the link.
 - The number of types is not limited: many small types are fine when they make the code more elegant.
 - Layers are named in Mermaid comments, from the top layer down: `%% layer <Name>: <Type>, <Type>`. A type may depend on its own layer and on lower layers. Types in no layer are not checked, and a type in two layers is a finding.
 - A limit breach is accepted when the diagram states why, in a Mermaid comment: `%% allow members <Type>: <reason>`, `%% allow dependencies <Type>: <reason>`. A duplicate method is accepted with `%% allow duplicates <method>: <reason>`. A cycle or a layer finding cannot be accepted.

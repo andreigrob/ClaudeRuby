@@ -3,6 +3,7 @@ require_relative "uml/errors"
 require_relative "uml/mmdc"
 require_relative "uml/diagram"
 require_relative "uml/review"
+require_relative "uml/labels"
 
 # Facade: renders Mermaid diagrams with the Mermaid CLI to prove that they parse,
 # and reviews class diagrams for dependency cycles and size limits.
@@ -41,10 +42,13 @@ module ClaudeRuby
     end
 
     # The design findings of one diagram; only class diagrams are reviewed.
+    # The findings of one diagram: labels that render as links, for every diagram, and the design
+    # review, for class diagrams.
     def self.review(source)
-      return [] unless Diagram.class_diagram?(source)
+      labels = Labels.findings(source)
+      return labels unless Diagram.class_diagram?(source)
 
-      Review.findings(Diagram.parse(source))
+      labels + Review.findings(Diagram.parse(source))
     end
 
     def self.each_diagram(paths)

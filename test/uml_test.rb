@@ -178,6 +178,25 @@ class UmlTest < Minitest::Test
     assert_empty findings(source)
   end
 
+  def test_review_finds_a_label_that_renders_as_a_link
+    source = "stateDiagram-v2\n    [*] --> Open : List[T]() or List[T](size)\n"
+    assert_equal ["line 2: [T](size) renders as a link in Mermaid 13; write [ and ] as #91; and #93;"], findings(source)
+  end
+
+  def test_review_accepts_escaped_brackets_and_shapes
+    source = "stateDiagram-v2\n    [*] --> Open : List#91;T#93;(size)\nflowchart LR\n    a[Start] --> b(Next)\n"
+    assert_empty findings(source)
+  end
+
+  def test_review_finds_a_link_in_a_flowchart_markdown_string
+    assert_equal ["line 2: [T](cap) renders as a link in Mermaid 13; write [ and ] as #91; and #93;"], findings("flowchart LR\n  a[\"`x[T](cap)`\"] --> b\n")
+  end
+
+  def test_review_leaves_class_sequence_and_plain_flowchart_labels
+    sources = ["classDiagram\n  A <|-- B : x[T](cap)\n", "sequenceDiagram\n  A->>B: x[T](cap)\n", "flowchart LR\n  a[\"x[T](cap)\"] --> b\n"]
+    assert_empty sources.flat_map { findings(_1) }
+  end
+
   def test_check_names_the_file_and_diagram_of_each_finding
     path = file("a.md", markdown(VALID_CLASS, class_diagram("A --> B", "B --> A")))
     error = assert_raises(ClaudeRuby::Uml::DesignError) { ClaudeRuby::Uml.check([path], renderer: FakeRenderer) }

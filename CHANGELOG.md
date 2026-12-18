@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- `Uml.check` and `Uml.review` report a diagram label that Mermaid 13 renders as a Markdown link: `[text](target)` in a state-diagram label or a flowchart Markdown string. Each finding names the fix, `#91;` and `#93;` for the brackets. The check reads the source, so it does not depend on the Mermaid version the CLI bundles.
+
 ## 0.2.0
 
 GitHub text is LF from the draft to GitHub, and every send is checked. A pull request body that was built with Ruby's standard output on Windows had reached GitHub with CRLF.
