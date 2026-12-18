@@ -62,6 +62,37 @@ class GithubTest < Minitest::Test
     assert_empty gh.calls
   end
 
+  def wait_on(reply, timeout: "1m") = ClaudeRuby::Watch.new("o/r", 7, gh: FakeGh.new(reply)).wait(:state, timeout:)
+
+  def test_wait_reports_output_that_is_not_an_event
+    ["", "not json\n", "[1]\n"].each do |output|
+      error = assert_raises(ClaudeRuby::Gh::Error) { wait_on(output) }
+      assert_equal "gh event listen printed no event: #{output.strip.inspect}", error.message
+    end
+  end
+
+  def test_wait_reports_an_event_type_it_does_not_know
+    error = assert_raises(ClaudeRuby::Gh::Error) { wait_on(%({"type":"com.other"}\n)) }
+    assert_equal %(gh sent the event type "com.other", which Watch does not know.), error.message
+  end
+
+  def test_wait_reads_an_event_whose_data_is_null
+    event = wait_on(%({"type":"com.github.pull_request.state.changed.v1","data":null}\n))
+    assert_equal ClaudeRuby::Watch::Event.new(:state, nil, nil), event
+  end
+
+  def test_wait_passes_a_timeout_in_seconds
+    gh = FakeGh.new(check_event("com.github.pull_request.state.changed.v1"))
+    ClaudeRuby::Watch.new("o/r", 7, gh:).wait(:state, timeout: 30)
+    assert_equal "30", gh.calls.first[0].last
+  end
+
+  def test_wait_refuses_a_timeout_of_another_type_and_sends_nothing
+    gh = FakeGh.new
+    assert_raises(ArgumentError) { ClaudeRuby::Watch.new("o/r", 7, gh:).wait(:state, timeout: nil) }
+    assert_empty gh.calls
+  end
+
   def test_gh_error_carries_the_exit_status
     gh = ClaudeRuby::Gh.new([RbConfig.ruby, "-e", "exit 8"])
     assert_equal 8, assert_raises(ClaudeRuby::Gh::Error) { gh.run("x") }.status
