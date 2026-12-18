@@ -27,6 +27,46 @@ class GithubTest < Minitest::Test
 
   def body(text) = JSON.generate("body" => text)
 
+  def check_event(type, conclusion = "failure")
+    JSON.generate("type" => type, "data" => { "api_url" => "https://api.github.com/x", "conclusion" => conclusion }) + "\n"
+  end
+
+  def test_wait_returns_the_event_by_name
+    gh = FakeGh.new(check_event("com.github.pull_request.check_suite.status.changed.v1"))
+    event = ClaudeRuby::Watch.new("o/r", 7, gh:).wait(:review, :checks, timeout: "30m")
+    assert_equal ClaudeRuby::Watch::Event.new(:checks, "https://api.github.com/x", "failure"), event
+  end
+
+  def test_wait_listens_to_the_named_events_on_the_pull_request
+    gh = FakeGh.new(check_event("com.github.pull_request.review.submitted.v1", nil))
+    ClaudeRuby::Watch.new("o/r", 7, gh:).wait(:review, :checks, timeout: "30m")
+    assert_equal [%w[event listen --resource https://github.com/o/r/pull/7 --event
+                     com.github.pull_request.review.submitted.v1,com.github.pull_request.check_suite.status.changed.v1
+                     --timeout 30m], nil], gh.calls.first
+  end
+
+  def test_wait_returns_nil_when_the_timeout_ends_it
+    gh = FakeGh.new(ClaudeRuby::Gh::Error.new("timed out", status: 8))
+    assert_nil ClaudeRuby::Watch.new("o/r", 7, gh:).wait(:state, timeout: "1m")
+  end
+
+  def test_wait_raises_other_gh_errors
+    gh = FakeGh.new(ClaudeRuby::Gh::Error.new("not found", status: 1))
+    assert_raises(ClaudeRuby::Gh::Error) { ClaudeRuby::Watch.new("o/r", 7, gh:).wait(:state, timeout: "1m") }
+  end
+
+  def test_wait_refuses_an_unknown_event_and_sends_nothing
+    gh = FakeGh.new
+    error = assert_raises(ArgumentError) { ClaudeRuby::Watch.new("o/r", 7, gh:).wait(:comment, timeout: "1m") }
+    assert_match(/Unknown event :comment; known: review, state, head, conflict, checks/, error.message)
+    assert_empty gh.calls
+  end
+
+  def test_gh_error_carries_the_exit_status
+    gh = ClaudeRuby::Gh.new([RbConfig.ruby, "-e", "exit 8"])
+    assert_equal 8, assert_raises(ClaudeRuby::Gh::Error) { gh.run("x") }.status
+  end
+
   def test_draft_lists_every_finding
     error = assert_raises(ClaudeRuby::Draft::Error) { ClaudeRuby::Draft.new("We fixed it.\nSee #FOLLOWUP.").clean! }
     assert_equal "line 1: first person (We)\nline 2: placeholder (#FOLLOWUP)", error.message

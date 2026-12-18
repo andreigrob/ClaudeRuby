@@ -233,12 +233,16 @@ pr.threads.reject(&:resolved).each do |thread|
   pr.reply(thread, ClaudeRuby::Draft.new("Fixed in abc1234."))
   pr.resolve(thread)
 end
+watch = ClaudeRuby::Watch.new("owner/repo", 42)
+event = watch.wait(:review, :checks, timeout: "30m")            # Watch::Event, or nil when the timeout ends the wait
+event&.conclusion                                               # "success" or "failure" for :checks; read the PR next
 ```
 
 - `Draft.new(text, rules:)` takes the `Words` rules that apply. A repository that adds attribution lines to its pull requests leaves `:attribution` out.
 - `Draft#fill(placeholder, value, count:)` replaces a placeholder literally, and raises `Draft::Error` unless it occurs exactly `count` times.
 - `PR.open`, `update`, `reply` and `Issue.file` refuse a draft with findings (`Draft::Error`, every finding listed) and send nothing.
 - `Gh::Error` names the command and the message from `gh`; `PR.open`, `update` and `Issue.file` raise it too when the body read back differs from the draft by any byte, a CR included.
+- `Watch#wait(*events, timeout:)` waits with `gh event listen` for the first of `:review`, `:state`, `:head`, `:conflict` and `:checks` (the table `Watch::EVENTS`), and returns a `Watch::Event` (`type`, `api_url`, `conclusion`), or nil when the timeout ends the wait. An unknown name raises `ArgumentError` and sends nothing. Events are thin and earlier ones are not replayed: read the pull request after each event. `Gh::Error#status` is gh's exit status.
 
 ## Architecture
 
@@ -325,7 +329,7 @@ classDiagram
 
 ```mermaid
 classDiagram
-  %% layer Workflow: PR, Issue, Commit
+  %% layer Workflow: PR, Issue, Commit, Watch
   %% layer Text: Post, Draft
   %% layer Rules: Words, Gh, Lf
   class Words {
@@ -364,6 +368,9 @@ classDiagram
     +resolve(thread)
     +open(repo, base, head, post, gh)$ PR
   }
+  class Watch {
+    +wait(events, timeout) Event
+  }
   class Issue {
     +file(repo, post, labels, gh)$ Filed
   }
@@ -381,6 +388,7 @@ classDiagram
   PR ..> Gh : runs
   Issue ..> Draft : sends clean
   Issue ..> Gh : runs
+  Watch ..> Gh : listens
 ```
 
 `PR.update` sends a clean draft and proves that GitHub stored it:

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- `Watch#wait(*events, timeout:)` waits for the next pull request event with `gh event listen` instead of polling: a review, a state change, a push to the head, a merge conflict or a completed check suite. It returns the event, with the API URL of what changed and a check suite's conclusion, or nil when the timeout ends the wait.
+- `Gh::Error#status` gives gh's exit status.
+
 ## 0.2.1
 
 - `Uml.check` and `Uml.review` report a diagram label that Mermaid 13 renders as a Markdown link: `[text](target)` in a state-diagram label or a flowchart Markdown string. Each finding names the fix, `#91;` and `#93;` for the brackets. The check reads the source, so it does not depend on the Mermaid version the CLI bundles.
