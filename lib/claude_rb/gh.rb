@@ -5,7 +5,15 @@ require_relative "lf"
 module ClaudeRuby
   # The one boundary to the GitHub CLI (`gh`). Tests pass an object with the same `run` method.
   class Gh
-    class Error < StandardError; end
+    # status is gh's exit status, or nil when the error did not come from a gh exit.
+    class Error < StandardError
+      attr_reader :status
+
+      def initialize(message = nil, status: nil)
+        super(message)
+        @status = status
+      end
+    end
 
     # command is the program and its fixed arguments; tests pass a stand-in.
     def initialize(command = ["gh"])
@@ -17,7 +25,7 @@ module ClaudeRuby
     # Raises Error with the command and gh's message when gh fails.
     def run(*args, input: nil)
       output, error, status = Open3.capture3(*@command, *args, stdin_data: Lf.lf(input.to_s))
-      raise Error, "gh #{args.join(' ')} failed: #{error.strip}" unless status.success?
+      raise Error.new("gh #{args.join(' ')} failed: #{error.strip}", status: status.exitstatus) unless status.success?
 
       output
     end
