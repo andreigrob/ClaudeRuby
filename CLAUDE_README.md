@@ -46,8 +46,18 @@ print ClaudeRuby::Text.read("rules.md")
 
 - For other edits, copy the anchor from `grep -n` output, or from `cat -A` when blanks matter. Do not write an anchor from memory: one wrong space makes it miss.
 - `<<~` removes the common indentation of a heredoc. Text that must start indented goes through `replace_line`, or gets its indent written into a plain string.
-- `'\n'` is a backslash and an `n`. `"\n"` and heredocs give a newline. Write an anchor that contains the two characters `\n` of source code with `'...'` or `%q(...)`.
+- `'\n'` is a backslash and an `n`. `"\n"` and heredocs give a newline. Write an anchor that contains the two characters `\n` of source code with `'...'` or `%q{...}`.
 - A quoted heredoc (`<<~'TEXT'`) keeps `#{}` and backslashes literal. An unquoted one interpolates.
+- `%q(...)` and `%(...)` treat their delimiters as special: `\(` and `\)` lose the backslash, and an unbalanced `(` in the text ends the string early or never. Use a delimiter that the text does not contain (`%q{...}`, `%q[...]`, `%q|...|`) or a quoted heredoc. Regex source (`\(`, `\$`) and fragments of calls are the usual cases:
+
+```ruby
+puts %q(a\(b\)) # the delimiters lose their backslash: a(b)
+puts %q{a\(b\)} # other delimiters keep it: a\(b\)
+```
+
+- `<<~` also strips the indentation an anchor needs: a line 4 spaces deep in a class body loses its spaces, and the anchor misses. Match indented code with `replace_line`, or with a Regexp anchor such as `/def name\n.*?\n  end\n/m`, which counts no spaces.
+- With `/m`, `.` also matches newlines, so `(.*)$` runs to the end of the text. Write `[^\n]*` for the rest of a line.
+- Do not edit a script with another script: the heredocs and quotes nest twice. Write a new script instead.
 - When the library refuses an anchor, nothing was written. Read the reported count, look at the lines with `grep -n`, fix the anchor or `count:`, and run the script again. Do not shorten the anchor until it matches somewhere else.
 
 ### Script style
