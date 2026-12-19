@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- A refused `claude_rb` call (a malformed target, a missing `CLAUDE_RB_SCRIPTS`, an existing file) prints its reason on one line, `claude_rb script: <reason>`, and exits with status 1, without a Ruby backtrace. Other errors keep their backtrace.
+
 ## 0.5.0
 
 - `claude_rb script PROJECT/PURPOSE` saves standard input as a new script, `$CLAUDE_RB_SCRIPTS/PROJECT/YYYYMMDD-HHMMSS-PURPOSE.rb`, and prints its path, so every script that runs is kept, in order. It refuses an existing name, a purpose that is not kebab case, a project name that leaves the folder (`.` or `..`), and the shared folder `lib`, whose scripts are named by purpose.

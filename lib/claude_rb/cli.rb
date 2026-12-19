@@ -26,13 +26,17 @@ module ClaudeRuby
                                 ->(path, _err) { Text.write(path, Text.stdin).then { 0 } })
     }.freeze
 
-    # Runs one subcommand and returns its exit status; a wrong call prints the usage and returns 2.
+    # Runs one subcommand and returns its exit status; a wrong call prints the usage and returns 2, and a
+    # refused one prints its reason on one line and returns 1.
     def self.run(argv, err: $stderr)
       name, argument, *rest = argv
       subcommand = COMMANDS[name]
       return usage(err) unless subcommand && argument && rest.empty?
 
       subcommand.action.call(argument, err)
+    rescue ArgumentError, EditError => error
+      err.puts "claude_rb #{name}: #{error.message}"
+      1
     end
 
     def self.usage(err)
