@@ -23,11 +23,19 @@ module ClaudeRuby
     # Each non-empty line of replacement gets the matched line's indentation, so neither the
     # anchor nor the replacement needs counted spaces.
     def replace_line(line, replacement, count: 1)
-      raise ArgumentError, "Give one line without a newline; use replace for several lines." if line.include?("\n")
-      raise ArgumentError, "The line is empty; give text that occurs in the file." if line.strip.empty?
+      replace(line_pattern(line), count: count) { |match| indent(replacement, match[1]) }
+    end
 
-      pattern = /^([ \t]*)#{Regexp.escape(line.strip)}[ \t]*$/
-      replace(pattern, count: count) { |match| indent(replacement, match[1]) }
+    # Inserts addition as whole lines before each line that matches as in replace_line, with that line's
+    # indentation.
+    def insert_before_line(line, addition, count: 1)
+      replace(line_pattern(line), count: count) { |match| "#{indent(addition, match[1])}\n#{match[0]}" }
+    end
+
+    # Inserts addition as whole lines after each line that matches as in replace_line, with that line's
+    # indentation.
+    def insert_after_line(line, addition, count: 1)
+      replace(line_pattern(line), count: count) { |match| "#{match[0]}\n#{indent(addition, match[1])}" }
     end
 
     def insert_after(anchor, addition, count: 1)
@@ -43,6 +51,15 @@ module ClaudeRuby
     end
 
     private
+
+    # The pattern of a whole line whose text, without leading and trailing blanks, equals line; group 1 is
+    # its indentation.
+    def line_pattern(line)
+      raise ArgumentError, "Give one line without a newline; use replace for several lines." if line.include?("\n")
+      raise ArgumentError, "The line is empty; give text that occurs in the file." if line.strip.empty?
+
+      /^([ \t]*)#{Regexp.escape(line.strip)}[ \t]*$/
+    end
 
     def indent(text, prefix)
       text.chomp.split("\n", -1).map { |row| row.empty? ? row : prefix + row }.join("\n")
