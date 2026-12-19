@@ -45,6 +45,28 @@ module ClaudeRuby
         raise EditError, "These files contain CR: #{with_cr.join(', ')}" unless with_cr.empty?
       end
 
+      # The text sent to standard input, read as bytes, in UTF-8, with CRLF turned into LF, so a heredoc can
+      # carry text into a script without a temporary file. O(n) in the input's size.
+      def stdin(input = $stdin)
+        input.binmode
+        text = input.read.force_encoding(Encoding::UTF_8)
+        raise EditError, "standard input: not valid UTF-8; send UTF-8 text." unless text.valid_encoding?
+
+        Lf.lf(text)
+      end
+
+      # Lines `range` of the file, counted from 1, with their newlines; an endless range reads to the end.
+      # O(n) in the file's size.
+      def lines(path, range)
+        all = read(path).lines
+        last = range.end || all.size
+        unless range.begin.between?(1, all.size) && last.between?(range.begin, all.size)
+          raise ArgumentError, "#{Path.from(path)}: lines #{range} are outside 1..#{all.size}."
+        end
+
+        all[(range.begin - 1)..(last - 1)].join
+      end
+
       private
 
       def require_lf(path, text)

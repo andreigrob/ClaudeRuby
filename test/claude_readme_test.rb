@@ -20,7 +20,7 @@ class ClaudeReadmeTest < Minitest::Test
   }.freeze
   EXPECTED_OUTPUT = [
     "- Types:\n  - build objects with constructors;\n  - use a factory function when it implements a design pattern.\n",
-    "", "", "demo\n", "5\n", "2\n"
+    "", "", "demo\n", "5\n", "2\n", "-2: --version\n+2: --verbose\n"
   ].freeze
 
   def examples

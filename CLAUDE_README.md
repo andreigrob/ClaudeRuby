@@ -8,7 +8,8 @@ Ruby 4.0 is the language for scripts, data processing and file edits. `test/clau
 
 ### Running scripts from Git Bash
 
-- For anything longer than one short edit, write a script file in the session scratchpad from a quoted heredoc. The quotes in `<<'RUBY'` stop bash from expanding `$`, backticks and backslashes. Then run the file.
+- For anything longer than one short edit, write a script file in the session scratchpad with `claude_rb create PATH`, from a quoted heredoc on standard input. The quotes in `<<'RUBY'` stop bash from expanding `$`, backticks and backslashes. Then run the file.
+- Process all text through the gem. Never write a file with a shell redirect, `tee`, `sed -i` or a patch file: `claude_rb create` and `claude_rb write` write standard input to a file, `Text.stdin` reads it in a script, `Text.lines` reads a range of lines, `Command.capture` returns a program's output, and `Diff.lines` compares two texts.
 - Pass paths and values as arguments (`ARGV`). Do not paste them into the code.
 - Use `ruby -e '...'` only for one short line, in single quotes. Never put Ruby code that has double quotes inside bash double quotes: bash ends the string at the first inner quote and runs something else.
 - `ClaudeRuby::Text` accepts Git Bash paths (`/c/work/...`). Other Ruby code needs `C:/...` paths: use `cygpath -m` in bash, or `ClaudeRuby::Path.from` in Ruby.
@@ -17,7 +18,7 @@ Ruby 4.0 is the language for scripts, data processing and file edits. `test/clau
 - Print only what the next step reads. Let errors end the script as exceptions, so the exit status is nonzero and the message says what went wrong.
 
 ```sh
-cat > "$SCRATCH/rename.rb" <<'RUBY'
+claude_rb create "$SCRATCH/rename.rb" <<'RUBY'
 require "claude_rb"
 
 path, old_name, new_name = ARGV
@@ -123,6 +124,19 @@ end
 puts tool_calls
 ```
 
+### Program output and comparison
+
+`Command.capture` runs a program and returns its standard output as LF text, and raises `Command::Error` with the exit status and the error output when it fails. `Diff.lines` lists the lines that differ, from the longest common subsequence: `-` for a line only in the first text, `+` for one only in the second, with its line number. It is empty when the texts are equal byte for byte.
+
+```ruby
+require "rbconfig"
+require "claude_rb"
+
+before = ClaudeRuby::Command.capture(RbConfig.ruby, "-e", "puts %w[--help --version]")
+after = ClaudeRuby::Command.capture(RbConfig.ruby, "-e", "puts %w[--help --verbose]")
+puts ClaudeRuby::Diff.lines(before, after)
+```
+
 ## Text
 
 `ClaudeRuby::Text` edits UTF-8 text files the safe way:
@@ -141,6 +155,20 @@ One edit from Git Bash:
 ruby -rclaude_rb -e 'ClaudeRuby::Text.edit(ARGV[0]) { |f| f.replace("old text", "new text") }' path/to/file
 ```
 
+A new file, or a whole file replaced, from a heredoc:
+
+```sh
+claude_rb create docs/new.md <<'TEXT'
+# New page
+TEXT
+```
+
+Lines of a file:
+
+```sh
+ruby -rclaude_rb -e 'print ClaudeRuby::Text.lines(ARGV[0], 1..1)' path/to/file
+```
+
 Several edits in a script:
 
 ```ruby
@@ -153,12 +181,16 @@ ClaudeRuby::Text.edit(ARGV[0]) do |file|
   file.insert_before("## License", "## Credits\n\nText.\n\n")
   file.delete("obsolete line\n")
   file.replace_line("- old item", "- new item") # whole line, keeps its indentation
+  file.insert_before_line("end", "log(result)") # whole lines, with the indentation of the line
+  file.insert_after_line("def run", "start")
 end
 
 ClaudeRuby::Text.create("docs/new.md", text)  # fails if the file exists; creates folders
 ClaudeRuby::Text.write("out/report.md", text) # creates or replaces the whole file
 ClaudeRuby::Text.read("src/app.rb")           # UTF-8 String, bytes as stored
-ClaudeRuby::Text.lf!("a.md", "b.md")             # raises if a file contains CR
+ClaudeRuby::Text.lf!("a.md", "b.md")          # raises if a file contains CR
+ClaudeRuby::Text.lines("src/app.rb", 10..20)  # lines 10 to 20, counted from 1; 10.. reads to the end
+ClaudeRuby::Text.stdin                        # standard input as UTF-8 text in LF
 ```
 
 ### Without the library
@@ -246,18 +278,21 @@ event&.conclusion                                               # "success" or "
 
 ## Architecture
 
-The parts are independent of each other, except that `Uml` reads files through `Text`.
+The parts are independent of each other, except that `Uml` reads files through `Text`, and the `claude_rb` command (`Cli`) uses `Text` and `Commit`.
 
 `Text`: scripts call `Text`, which yields a `Buffer` to the edit block.
 
 ```mermaid
 classDiagram
+  %% allow members Buffer: one method per kind of edit, each checking its anchor count
   class Text {
     +read(path) String
     +edit(path)
     +create(path, text)
     +write(path, text)
     +lf!(paths)
+    +stdin() String
+    +lines(path, range) String
   }
   class Buffer {
     +text String
@@ -265,6 +300,8 @@ classDiagram
     +replace_line(line, replacement, count)
     +insert_after(anchor, addition, count)
     +insert_before(anchor, addition, count)
+    +insert_after_line(line, addition, count)
+    +insert_before_line(line, addition, count)
     +delete(anchor, count)
   }
   class Lf {
@@ -281,6 +318,34 @@ classDiagram
   Buffer ..> Lf : new text
   Buffer ..> EditError : raises
   StandardError <|-- EditError
+```
+
+`Command` and `Diff` replace shell redirection and `diff`; `Cli` holds the subcommands of `claude_rb` in one table, which also writes the usage.
+
+```mermaid
+classDiagram
+  %% layer Program: Cli
+  %% layer Library: Text, Commit, Command, Diff
+  %% layer Base: Lf
+  class Cli {
+    +COMMANDS Hash
+    +run(argv, err)$ Integer
+  }
+  class Command {
+    +capture(command, chdir)$ String
+  }
+  class Diff {
+    +lines(before, after)$ Array
+  }
+  class Change {
+    +sign String
+    +line Integer
+    +text String
+  }
+  Cli ..> Text : reads stdin, writes files
+  Cli ..> Commit : checks messages
+  Command ..> Lf : returns LF
+  Diff *-- Change : lists
 ```
 
 `Uml`: the `ClaudeRuby::Uml` facade renders through the `Mmdc` boundary, which tests replace with a fake renderer, and reviews through `Diagram` and `Review`.

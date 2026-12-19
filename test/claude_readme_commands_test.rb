@@ -28,13 +28,19 @@ class ClaudeReadmeCommandsTest < Minitest::Test
     end
   end
 
-  def test_the_guide_has_the_two_command_lines
-    assert_equal 2, GUIDE.scan(COMMAND).size, "Update this test when a command line is added or removed."
+  def test_the_guide_has_the_three_command_lines
+    assert_equal 3, GUIDE.scan(COMMAND).size, "Update this test when a command line is added or removed."
   end
 
   def test_one_line_edit_replaces_the_text
     run_command(GUIDE[COMMAND]) do |_output, dir|
       assert_equal "new text\n", ClaudeRuby::Text.read(File.join(dir, "path/to/file"))
+    end
+  end
+
+  def test_lines_command_prints_the_first_line
+    run_command(GUIDE.scan(COMMAND).find { _1.include?("Text.lines") }) do |output, _dir|
+      assert_equal "old text\n", output
     end
   end
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- `claude_rb create PATH` and `claude_rb write PATH` write standard input to a file in LF, so a heredoc becomes a file without a shell redirect. The subcommands, `commit-msg` included, are rows of one table, `Cli::COMMANDS`, which also writes the usage.
+- `Text.stdin` reads standard input as UTF-8 text in LF; `/dev/stdin` cannot be read on Windows.
+- `Text.lines(path, range)` returns a range of lines, counted from 1, and raises when the range is outside the file.
+- `Buffer#insert_before_line` and `#insert_after_line` insert whole lines next to a line matched as in `replace_line`, with that line's indentation.
+- `Command.capture(*command)` returns a program's standard output as LF text, and raises `Command::Error` with the exit status and the error output when the program fails.
+- `Diff.lines(before, after)` lists the lines that differ between two texts, from the longest common subsequence; it is empty when the texts are equal byte for byte.
+
 ## 0.3.0
 
 - `Watch#wait(*events, timeout:)` waits for the next pull request event with `gh event listen` instead of polling: a review, a state change, a push to the head, a merge conflict or a completed check suite. It returns the event, with the API URL of what changed and a check suite's conclusion, or nil when the timeout ends the wait.
