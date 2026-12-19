@@ -63,6 +63,14 @@ class ScriptsTest < Minitest::Test
     assert_includes error, Scripts::ROOT
   end
 
+  def test_command_script_prints_a_refusal_on_one_line
+    _out, error, status = Open3.capture3({ Scripts::ROOT => @root }, RbConfig.ruby, "-I", LIBRARY, EXE, "script", "lib/check-lf",
+                                         stdin_data: "", binmode: true)
+    assert_equal 1, status.exitstatus
+    assert_equal ["claude_rb script: lib/ holds shared scripts named by purpose: create them with `claude_rb create`."],
+                 error.lines(chomp: true)
+  end
+
   def test_command_script_prints_the_path_of_the_saved_script
     out, error, status = run_script_command({ Scripts::ROOT => @root })
     assert status.success?, error
