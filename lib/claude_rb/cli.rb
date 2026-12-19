@@ -1,5 +1,6 @@
 require_relative "text"
 require_relative "commit"
+require_relative "scripts"
 
 module ClaudeRuby
   # The `claude_rb` command: each subcommand is one row of COMMANDS, which also writes the usage.
@@ -14,6 +15,13 @@ module ClaudeRuby
       end),
       "create" => Subcommand.new("PATH", "writes standard input to a new file, in LF; fails if it exists",
                                  ->(path, _err) { Text.create(path, Text.stdin).then { 0 } }),
+      "script" => Subcommand.new("PROJECT/PURPOSE", "saves standard input as a new time-stamped script under $CLAUDE_RB_SCRIPTS and prints its path",
+                                 lambda do |target, _err|
+                                   path = Scripts.save(target, Text.stdin)
+                                   $stdout.binmode
+                                   $stdout.write("#{path}\n")
+                                   0
+                                 end),
       "write" => Subcommand.new("PATH", "writes standard input to a file, in LF, replacing it",
                                 ->(path, _err) { Text.write(path, Text.stdin).then { 0 } })
     }.freeze

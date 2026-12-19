@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- `claude_rb script PROJECT/PURPOSE` saves standard input as a new script, `$CLAUDE_RB_SCRIPTS/PROJECT/YYYYMMDD-HHMMSS-PURPOSE.rb`, and prints its path, so every script that runs is kept, in order. It refuses an existing name, a purpose that is not kebab case, a project name that leaves the folder (`.` or `..`), and the shared folder `lib`, whose scripts are named by purpose.
+- The guide runs Ruby only from saved scripts: its examples are `claude_rb script` blocks, and it no longer shows `ruby -e`.
+- The guide explains the quoting traps of `%q(...)` delimiters, `<<~` anchors in indented code and `/m` patterns, with a tested example.
+
 ## 0.4.0
 
 - `claude_rb create PATH` and `claude_rb write PATH` write standard input to a file in LF, so a heredoc becomes a file without a shell redirect. The subcommands, `commit-msg` included, are rows of one table, `Cli::COMMANDS`, which also writes the usage.
