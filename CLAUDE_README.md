@@ -8,23 +8,24 @@ Ruby 4.0 is the language for scripts, data processing and file edits. `test/clau
 
 ### Running scripts from Git Bash
 
-- For anything longer than one short edit, write a script file in the session scratchpad with `claude_rb create PATH`, from a quoted heredoc on standard input. The quotes in `<<'RUBY'` stop bash from expanding `$`, backticks and backslashes. Then run the file.
+- Run Ruby from a script file, never with `ruby -e`, even for one edit. `claude_rb script PROJECT/PURPOSE` saves standard input as `$CLAUDE_RB_SCRIPTS/PROJECT/YYYYMMDD-HHMMSS-PURPOSE.rb` and prints the path, so every script that ran is kept, in the order it ran. Feed it a quoted heredoc: the quotes in `<<'RUBY'` stop bash from expanding `$`, backticks and backslashes. Then run the file, and run it again from the same file when it is needed again.
+- Keep scripts that serve several projects in `$CLAUDE_RB_SCRIPTS/lib`, named by purpose (`swap-text.rb`) and created with `claude_rb create`. They take every path and value from `ARGV`, and start with a comment that states what they do and their arguments. Look there before writing a new script.
 - Process all text through the gem. Never write a file with a shell redirect, `tee`, `sed -i` or a patch file: `claude_rb create` and `claude_rb write` write standard input to a file, `Text.stdin` reads it in a script, `Text.lines` reads a range of lines, `Command.capture` returns a program's output, and `Diff.lines` compares two texts.
 - Pass paths and values as arguments (`ARGV`). Do not paste them into the code.
-- Use `ruby -e '...'` only for one short line, in single quotes. Never put Ruby code that has double quotes inside bash double quotes: bash ends the string at the first inner quote and runs something else.
 - `ClaudeRuby::Text` accepts Git Bash paths (`/c/work/...`). Other Ruby code needs `C:/...` paths: use `cygpath -m` in bash, or `ClaudeRuby::Path.from` in Ruby.
 - On Windows, Ruby's standard output is in text mode: `print`, `puts` and `$stdout.write` turn each `\n` into `\r\n`. Never build a file or a request body from Ruby's output through a pipe or a redirect. Write files with `ClaudeRuby::Text.write`, and pass text to other programs through `ClaudeRuby::Gh` or `Open3` (`stdin_data:` is binary). Where standard output must carry file content, call `$stdout.binmode` first.
 - Check line endings by reading bytes in Ruby (`File.binread(path).count("\r")`, or `JSON.parse(gh_output)` with the input in binary mode), not with `grep`, `tr` or `cat -A` on shell pipes, whose own conversions can hide CR.
 - Print only what the next step reads. Let errors end the script as exceptions, so the exit status is nonzero and the message says what went wrong.
 
 ```sh
-claude_rb create "$SCRATCH/rename.rb" <<'RUBY'
+script=$(claude_rb script demo/rename <<'RUBY'
 require "claude_rb"
 
 path, old_name, new_name = ARGV
 ClaudeRuby::Text.edit(path) { |file| file.replace(old_name, new_name, count: 2) }
 RUBY
-ruby "$SCRATCH/rename.rb" src/app.rb OldName NewName
+)
+ruby "$script" src/app.rb OldName NewName
 ```
 
 ### Anchors, quotes and indentation
@@ -46,7 +47,6 @@ print ClaudeRuby::Text.read("rules.md")
 - For other edits, copy the anchor from `grep -n` output, or from `cat -A` when blanks matter. Do not write an anchor from memory: one wrong space makes it miss.
 - `<<~` removes the common indentation of a heredoc. Text that must start indented goes through `replace_line`, or gets its indent written into a plain string.
 - `'\n'` is a backslash and an `n`. `"\n"` and heredocs give a newline. Write an anchor that contains the two characters `\n` of source code with `'...'` or `%q(...)`.
-- Inside `ruby -e '...'`, use `%q(...)` (literal) or `%Q(...)` (interpolated) instead of quotes, so the shell's single quotes stay closed.
 - A quoted heredoc (`<<~'TEXT'`) keeps `#{}` and backslashes literal. An unquoted one interpolates.
 - When the library refuses an anchor, nothing was written. Read the reported count, look at the lines with `grep -n`, fix the anchor or `count:`, and run the script again. Do not shorten the anchor until it matches somewhere else.
 
@@ -152,7 +152,13 @@ puts ClaudeRuby::Diff.lines(before, after)
 One edit from Git Bash:
 
 ```sh
-ruby -rclaude_rb -e 'ClaudeRuby::Text.edit(ARGV[0]) { |f| f.replace("old text", "new text") }' path/to/file
+script=$(claude_rb script demo/replace-text <<'RUBY'
+require "claude_rb"
+
+ClaudeRuby::Text.edit(ARGV[0]) { |file| file.replace("old text", "new text") }
+RUBY
+)
+ruby "$script" path/to/file
 ```
 
 A new file, or a whole file replaced, from a heredoc:
@@ -166,7 +172,13 @@ TEXT
 Lines of a file:
 
 ```sh
-ruby -rclaude_rb -e 'print ClaudeRuby::Text.lines(ARGV[0], 1..1)' path/to/file
+script=$(claude_rb script demo/first-line <<'RUBY'
+require "claude_rb"
+
+print ClaudeRuby::Text.lines(ARGV[0], 1..1)
+RUBY
+)
+ruby "$script" path/to/file
 ```
 
 Several edits in a script:
@@ -207,7 +219,13 @@ Code that cannot use `ClaudeRuby::Text` (for example, a project's own scripts) f
 `ClaudeRuby::Uml` proves that Mermaid diagrams render, with the Mermaid CLI (`mmdc`), and reviews class diagrams for an elegant design. A Markdown file is checked fence by fence (```` ```mermaid ````), and a `.mmd` file as one diagram:
 
 ```sh
-ruby -rclaude_rb -e 'puts "#{ClaudeRuby::Uml.check(ARGV)} diagrams pass"' docs/design.md diagram.mmd
+script=$(claude_rb script demo/check-diagrams <<'RUBY'
+require "claude_rb"
+
+puts "#{ClaudeRuby::Uml.check(ARGV)} diagrams pass"
+RUBY
+)
+ruby "$script" docs/design.md diagram.mmd
 ```
 
 - `check` renders every diagram, then reviews every `classDiagram`. It raises `ClaudeRuby::Uml::RenderError` for a diagram that does not render, and `ClaudeRuby::Uml::DesignError` with every design finding, by file and diagram number. `run` only renders.
@@ -278,7 +296,7 @@ event&.conclusion                                               # "success" or "
 
 ## Architecture
 
-The parts are independent of each other, except that `Uml` reads files through `Text`, and the `claude_rb` command (`Cli`) uses `Text` and `Commit`.
+The parts are independent of each other, except that `Uml` reads files through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit` and `Scripts`.
 
 `Text`: scripts call `Text`, which yields a `Buffer` to the edit block.
 
@@ -325,11 +343,14 @@ classDiagram
 ```mermaid
 classDiagram
   %% layer Program: Cli
-  %% layer Library: Text, Commit, Command, Diff
+  %% layer Library: Text, Commit, Command, Diff, Scripts
   %% layer Base: Lf
   class Cli {
     +COMMANDS Hash
     +run(argv, err)$ Integer
+  }
+  class Scripts {
+    +save(target, text, root, time)$ String
   }
   class Command {
     +capture(command, chdir)$ String
@@ -344,6 +365,8 @@ classDiagram
   }
   Cli ..> Text : reads stdin, writes files
   Cli ..> Commit : checks messages
+  Cli ..> Scripts : saves scripts
+  Scripts ..> Text : creates files
   Command ..> Lf : returns LF
   Diff *-- Change : lists
 ```

@@ -5,48 +5,59 @@ require "shellwords"
 require "tmpdir"
 require "claude_rb"
 
-# Runs every `ruby -rclaude_rb -e` command line of CLAUDE_README.md, and the Commit example,
+# Runs the `claude_rb script` examples of CLAUDE_README.md, and the Commit example,
 # so the API sections cannot drift from the code.
 class ClaudeReadmeCommandsTest < Minitest::Test
   ROOT = File.expand_path("..", __dir__)
   LIBRARY = File.join(ROOT, "lib")
   GUIDE = ClaudeRuby::Text.read(File.join(ROOT, "CLAUDE_README.md"))
-  COMMAND = /^ruby -rclaude_rb -e .*$/
+  SCRIPT = /^script=\$\(claude_rb script \S+ <<'RUBY'\n(.*?)^RUBY\n\)\nruby "\$script" ([^\n]*)$/m
   FIXTURES = {
     "path/to/file" => "old text\n",
     "docs/design.md" => "```mermaid\nclassDiagram\n  A <|-- B\n```\n",
     "diagram.mmd" => "classDiagram\n  C <|-- D\n"
   }.freeze
 
-  def run_command(line)
+  def scripts = GUIDE.scan(SCRIPT)
+
+  def run_script(code, args)
     Dir.mktmpdir do |dir|
       FIXTURES.each { |name, text| ClaudeRuby::Text.write(File.join(dir, name), text) }
-      _ruby, *args = Shellwords.split(line)
-      output, error, status = Open3.capture3(RbConfig.ruby, "-I", LIBRARY, *args, chdir: dir)
-      assert status.success?, "#{line}\nfailed: #{error}"
+      ClaudeRuby::Text.write(File.join(dir, "script.rb"), code)
+      output, error, status = Open3.capture3(RbConfig.ruby, "-I", LIBRARY, "script.rb", *Shellwords.split(args), chdir: dir)
+      assert status.success?, "#{code}\nfailed: #{error}"
       yield output, dir
     end
   end
 
-  def test_the_guide_has_the_three_command_lines
-    assert_equal 3, GUIDE.scan(COMMAND).size, "Update this test when a command line is added or removed."
+  def run_example(fragment, &)
+    code, args = scripts.find { |(text, _)| text.include?(fragment) }
+    run_script(code, args, &)
+  end
+
+  def test_the_guide_has_the_four_script_examples
+    assert_equal 4, scripts.size, "Update this test when a script example is added or removed."
+  end
+
+  def test_the_guide_has_no_ruby_e_command
+    refute_match(/ruby (-rclaude_rb )?-e /, GUIDE)
   end
 
   def test_one_line_edit_replaces_the_text
-    run_command(GUIDE[COMMAND]) do |_output, dir|
+    run_example('file.replace("old text"') do |_output, dir|
       assert_equal "new text\n", ClaudeRuby::Text.read(File.join(dir, "path/to/file"))
     end
   end
 
   def test_lines_command_prints_the_first_line
-    run_command(GUIDE.scan(COMMAND).find { _1.include?("Text.lines") }) do |output, _dir|
+    run_example("Text.lines") do |output, _dir|
       assert_equal "old text\n", output
     end
   end
 
   def test_uml_check_command_counts_the_diagrams
     skip "mmdc is not installed" unless system(ClaudeRuby::Uml::Mmdc::COMMAND, "--version", out: File::NULL, err: File::NULL)
-    run_command(GUIDE.scan(COMMAND).find { _1.include?("Uml.check") }) do |output, _dir|
+    run_example("Uml.check") do |output, _dir|
       assert_equal "2 diagrams pass\n", output
     end
   end
