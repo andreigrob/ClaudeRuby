@@ -156,6 +156,7 @@ puts ClaudeRuby::Diff.lines(before, after)
 - an anchor is a String or a Regexp; anything else, such as the `nil` from a `text[/pattern/]` that found nothing, raises `ArgumentError` with the file name;
 - replacement text is literal: `\1`, `\\` and `\&` are not expanded;
 - all changes in one `edit` block are written once, at the end; if one fails, the file is unchanged;
+- it writes each changed file to a copy next to it, runs the `check:` callable on the copies, and only when every copy passes does it move the copies over the originals; `Text.edit_all` does this for a group of files, so a failed change, a failed check or a failed rename changes no file of the group;
 - it refuses to edit a file that already contains CR, because converting committed line endings is forbidden;
 - it accepts Git Bash paths such as `/c/work/...`.
 
@@ -207,6 +208,11 @@ ClaudeRuby::Text.edit(ARGV[0]) do |file|
   file.insert_after_line("def run", "start")
 end
 
+ClaudeRuby::Text.edit_all("a.rb", "b.rb", check: ->(copies) { system("ruby", "-c", *copies.values) }) do |files|
+  files["a.rb"].replace("old_name", "new_name")
+  files["b.rb"].replace("old_name", "new_name")
+end # both files change, or neither
+
 ClaudeRuby::Text.create("docs/new.md", text)  # fails if the file exists; creates folders
 ClaudeRuby::Text.write("out/report.md", text) # creates or replaces the whole file
 ClaudeRuby::Text.read("src/app.rb")           # UTF-8 String, bytes as stored
@@ -249,11 +255,11 @@ ruby "$script" docs/design.md diagram.mmd
 - The number of types is not limited: many small types are fine when they make the code more elegant.
 - Layers are named in Mermaid comments, from the top layer down: `%% layer <Name>: <Type>, <Type>`. A type may depend on its own layer and on lower layers. Types in no layer are not checked, and a type in two layers is a finding.
 - A limit breach is accepted when the diagram states why, in a Mermaid comment: `%% allow members <Type>: <reason>`, `%% allow dependencies <Type>: <reason>`. A duplicate method is accepted with `%% allow duplicates <method>: <reason>`. A cycle or a layer finding cannot be accepted.
-- The CLI is a global npm package: `npm install -g @mermaid-js/mermaid-cli`.
+- The CLI is a global npm package: `npm install -g @mermaid-js/mermaid-cli`. It is found on `PATH` as `mmdc` (`mmdc.cmd` or `mmdc.exe` on Windows); a missing CLI raises `RenderError` with that command. `CLAUDE_RB_MMDC_PUPPETEER_CONFIG` names a puppeteer config file that mmdc gets with `-p`, for example `{"args":["--no-sandbox"]}` where headless Chrome needs it.
 
 ## Commit
 
-`ClaudeRuby::Commit` checks a commit message against the rules a repository chooses. `Words` holds the text rules that commits and GitHub drafts share: first person outside code, attribution lines, and placeholders (`#FOLLOWUP`, `TODO`, `TBD`, `XXX`).
+`ClaudeRuby::Commit` checks a commit message against the rules a repository chooses. `Words` holds the text rules that commits and GitHub drafts share: first person outside code, attribution lines, and placeholders (`#FOLLOWUP`, `TODO`, `TBD`, `XXX`, and a named one such as `{{results}}`).
 
 ```ruby
 require "claude_rb"
@@ -283,6 +289,7 @@ issue = ClaudeRuby::Draft::Post.read("drafts/issue.md")         # title from lin
 issue.body.findings                                             # => [] when the draft is clean
 filed = ClaudeRuby::Issue.file("owner/repo", issue, labels: %w[P2])
 filed.missing_labels                                            # labels GitHub refused, to report
+comment = ClaudeRuby::Issue.comment("owner/repo", 41, ClaudeRuby::Draft.read("drafts/comment.md")) # read back and compared; comment.url
 post = ClaudeRuby::Draft::Post.read("drafts/pr.md")
 post = post.with(body: post.body.fill("#<issue>", "##{filed.number}", count: 2))
 pr = ClaudeRuby::PR.open("owner/repo", base: "main", head: "me:topic", post:)
@@ -300,8 +307,8 @@ event&.conclusion                                               # "success" or "
 
 - `Draft.new(text, rules:)` takes the `Words` rules that apply. A repository that adds attribution lines to its pull requests leaves `:attribution` out.
 - `Draft#fill(placeholder, value, count:)` replaces a placeholder literally, and raises `Draft::Error` unless it occurs exactly `count` times.
-- `PR.open`, `update`, `reply` and `Issue.file` refuse a draft with findings (`Draft::Error`, every finding listed) and send nothing.
-- `Gh::Error` names the command and the message from `gh`; `PR.open`, `update` and `Issue.file` raise it too when the body read back differs from the draft by any byte, a CR included.
+- `PR.open`, `update`, `reply`, `Issue.file` and `Issue.comment` refuse a draft with findings (`Draft::Error`, every finding listed) and send nothing.
+- `Gh::Error` names the command and the message from `gh`; `PR.open`, `update`, `Issue.file` and `Issue.comment` raise it too when the body read back differs from the draft by any byte, a CR included.
 - `Watch#wait(*events, timeout:)` waits with `gh event listen` for the first of `:review`, `:state`, `:head`, `:conflict` and `:checks` (the table `Watch::EVENTS`), and returns a `Watch::Event` (`type`, `api_url`, `conclusion`), or nil when the timeout ends the wait. The timeout is seconds or a gh duration (`"30m"`). An unknown name, or a timeout of another type, raises `ArgumentError` and sends nothing; gh output that is not a known event raises `Gh::Error`, which quotes it. Events are thin and earlier ones are not replayed: read the pull request after each event. `Gh::Error#status` is gh's exit status.
 
 ## Architecture
@@ -313,9 +320,12 @@ The parts are independent of each other, except that `Uml` reads files through `
 ```mermaid
 classDiagram
   %% allow members Buffer: one method per kind of edit, each checking its anchor count
+  %% allow members Text: the file facade, one method per file operation
+  %% allow dependencies Text: facade over the buffer, the transaction, paths, LF and its error
   class Text {
     +read(path) String
-    +edit(path)
+    +edit(path, check)
+    +edit_all(paths, check)
     +create(path, text)
     +write(path, text)
     +lf!(paths)
@@ -332,6 +342,9 @@ classDiagram
     +insert_before_line(line, addition, count)
     +delete(anchor, count)
   }
+  class Transaction {
+    +commit()
+  }
   class Lf {
     +lf(text) String
   }
@@ -340,6 +353,9 @@ classDiagram
   }
   class EditError
   Text ..> Buffer : yields
+  Text ..> Transaction : replaces files
+  Transaction ..> Lf : writes LF
+  Transaction ..> EditError : raises
   Text ..> Path : converts paths
   Text ..> Lf : writes LF
   Text ..> EditError : raises
@@ -471,6 +487,7 @@ classDiagram
   }
   class Issue {
     +file(repo, post, labels, gh)$ Filed
+    +comment(repo, number, draft, gh)$ Comment
   }
   class Lf {
     +lf(text)$ String
@@ -510,13 +527,14 @@ sequenceDiagram
   end
 ```
 
-`Text.edit` changes a file once, after all changes in the block succeed:
+`Text.edit` and `Text.edit_all` change the files once, after all changes in the block succeed and every copy passes the check:
 
 ```mermaid
 sequenceDiagram
   participant Script
   participant Text
   participant Buffer
+  participant Transaction
   participant Disk
   Script->>Text: edit(path) { |file| ... }
   Text->>Disk: binread, UTF-8
@@ -526,9 +544,16 @@ sequenceDiagram
   Script->>Buffer: replace / replace_line / insert_* / delete
   Buffer->>Buffer: check anchor count, else raise EditError
   Script-->>Text: block returns
-  alt text changed
-    Text->>Disk: binwrite (LF)
+alt text changed
+  Text->>Transaction: commit(changed texts, check)
+  Transaction->>Disk: binwrite each copy (LF)
+  Transaction->>Transaction: check copies, else raise EditError
+  Transaction->>Disk: rename originals to backups, copies into place
+  alt a rename fails
+    Transaction->>Disk: rename backups back
   end
+  Transaction->>Disk: delete backups and copies
+end
 ```
 
 ## Tests

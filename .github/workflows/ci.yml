@@ -24,9 +24,13 @@ jobs:
         with:
           ruby-version: "4.0"
           bundler-cache: true
-      # The Mermaid CLI renders the diagrams; the tests that need it skip where it is missing.
-      # It runs on Windows only: headless Chrome on the Linux runners needs a sandbox setting mmdc is not given.
-      - if: runner.os == 'Windows'
-        run: npm install -g @mermaid-js/mermaid-cli
+      # The Mermaid CLI renders the diagrams, and the tests that need it fail where it is missing.
+      - run: npm install -g @mermaid-js/mermaid-cli
+      # Headless Chrome on the Linux runners needs --no-sandbox, given to mmdc through a puppeteer config.
+      - if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          echo '{"args":["--no-sandbox"]}' > "$RUNNER_TEMP/puppeteer.json"
+          echo "CLAUDE_RB_MMDC_PUPPETEER_CONFIG=$RUNNER_TEMP/puppeteer.json" >> "$GITHUB_ENV"
       - run: bundle exec rake test
       - run: bundle exec rake build

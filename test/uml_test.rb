@@ -208,8 +208,26 @@ class UmlTest < Minitest::Test
     assert_equal 2, ClaudeRuby::Uml.check([path], renderer: FakeRenderer)
   end
 
+  def test_mmdc_command_finds_the_cli_by_any_platform_name
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, ClaudeRuby::Uml::Mmdc::NAMES.last)
+      File.write(file, "")
+      File.chmod(0o755, file)
+      assert_equal file, ClaudeRuby::Uml::Mmdc.command(dir), "mmdc must be found under each name of NAMES"
+    end
+  end
+
+  def test_mmdc_command_is_nil_when_the_cli_is_missing
+    Dir.mktmpdir { |dir| assert_nil ClaudeRuby::Uml::Mmdc.command(dir) }
+  end
+
+  def test_mmdc_arguments_pass_a_puppeteer_config_only_when_given
+    assert_equal %w[-q -i in -o out], ClaudeRuby::Uml::Mmdc.arguments("in", "out", nil)
+    assert_equal %w[-q -i in -o out -p cfg.json], ClaudeRuby::Uml::Mmdc.arguments("in", "out", "cfg.json")
+  end
+
   def test_real_mmdc_accepts_a_valid_diagram_and_rejects_a_broken_one
-    skip "mmdc is not installed" unless system(ClaudeRuby::Uml::Mmdc::COMMAND, "--version", out: File::NULL, err: File::NULL)
+    assert ClaudeRuby::Uml::Mmdc.command, "mmdc is not on PATH; install it with #{ClaudeRuby::Uml::Mmdc::INSTALL}"
     path = file("a.md", markdown(VALID_CLASS, VALID_SEQUENCE))
     assert_equal 2, ClaudeRuby::Uml.run([path])
     broken = file("b.md", markdown(VALID_CLASS, BROKEN_SEQUENCE))

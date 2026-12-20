@@ -30,6 +30,6 @@ module ClaudeRuby
       output
     end
 
-    def json(*args) = JSON.parse(run(*args))
+    def json(*args, input: nil) = JSON.parse(run(*args, input:))
   end
 end

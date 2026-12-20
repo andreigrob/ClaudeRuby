@@ -22,7 +22,7 @@ class GithubTest < Minitest::Test
       reply
     end
 
-    def json(*args) = JSON.parse(run(*args))
+    def json(*args, input: nil) = JSON.parse(run(*args, input:))
   end
 
   def body(text) = JSON.generate("body" => text)
@@ -166,6 +166,28 @@ class GithubTest < Minitest::Test
   def test_issue_checks_the_title
     bad = ClaudeRuby::Draft::Post.new(title: "TODO title", body: ClaudeRuby::Draft.new("Body."))
     assert_raises(ClaudeRuby::Draft::Error) { ClaudeRuby::Issue.file("o/r", bad, gh: FakeGh.new) }
+  end
+
+  def comment_reply(text) = JSON.generate("id" => 9, "html_url" => "https://github.com/o/r/issues/42#issuecomment-9", "body" => text)
+
+  def test_issue_comment_sends_lf_and_returns_the_comment
+    gh = FakeGh.new(comment_reply("Two more tests.\n"))
+    comment = ClaudeRuby::Issue.comment("o/r", 42, ClaudeRuby::Draft.new("Two more tests.\r\n"), gh:)
+    assert_equal [9, "https://github.com/o/r/issues/42#issuecomment-9"], [comment.id, comment.url]
+    args, input = gh.calls.first
+    assert_equal %w[api repos/o/r/issues/42/comments -X POST -F body=@-], args
+    assert_equal "Two more tests.\n", input
+  end
+
+  def test_issue_comment_raises_when_github_stored_another_body
+    gh = FakeGh.new(comment_reply("Two more tests.\r\n"))
+    assert_raises(ClaudeRuby::Gh::Error) { ClaudeRuby::Issue.comment("o/r", 42, ClaudeRuby::Draft.new("Two more tests.\n"), gh:) }
+  end
+
+  def test_issue_comment_sends_nothing_for_a_draft_with_findings
+    gh = FakeGh.new
+    assert_raises(ClaudeRuby::Draft::Error) { ClaudeRuby::Issue.comment("o/r", 42, ClaudeRuby::Draft.new("Results: {{results}}"), gh:) }
+    assert_empty gh.calls
   end
 
   def test_pr_open_sends_lf_and_reads_the_body_back

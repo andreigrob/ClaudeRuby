@@ -89,6 +89,84 @@ end
     assert_equal "one\ntwo\n", bytes(path)
   end
 
+  def leftovers = Dir.children(@dir).grep(/claude_rb-/)
+
+  def test_edit_all_changes_every_file
+    a = file_with("one\n", "a.txt")
+    b = file_with("two\n", "b.txt")
+    Text.edit_all(a, b) do |files|
+      files[a].replace("one", "1")
+      files[b].replace("two", "2")
+    end
+    assert_equal ["1\n", "2\n"], [bytes(a), bytes(b)]
+    assert_empty leftovers
+  end
+
+  def test_edit_all_changes_no_file_when_a_later_anchor_fails
+    a = file_with("one\n", "a.txt")
+    b = file_with("two\n", "b.txt")
+    assert_raises(EditError) do
+      Text.edit_all(a, b) do |files|
+        files[a].replace("one", "1")
+        files[b].replace("three", "3")
+      end
+    end
+    assert_equal ["one\n", "two\n"], [bytes(a), bytes(b)]
+    assert_empty leftovers
+  end
+
+  def test_edit_all_changes_no_file_when_the_check_refuses_the_copies
+    a = file_with("one\n", "a.txt")
+    b = file_with("two\n", "b.txt")
+    seen = nil
+    check = lambda do |copies|
+      seen = copies.transform_values { |copy| bytes(copy) }
+      false
+    end
+    error = assert_raises(EditError) do
+      Text.edit_all(a, b, check:) do |files|
+        files[a].replace("one", "1")
+        files[b].replace("two", "2")
+      end
+    end
+    assert_match(/check refused/, error.message)
+    assert_equal({ a => "1\n", b => "2\n" }, seen)
+    assert_equal ["one\n", "two\n"], [bytes(a), bytes(b)]
+    assert_empty leftovers
+  end
+
+  def test_edit_with_a_check_that_raises_keeps_the_file
+    path = file_with("one\n")
+    error = assert_raises(EditError) do
+      Text.edit(path, check: ->(_) { raise "syntax error" }) { |file| file.replace("one", "1") }
+    end
+    assert_match(/raised RuntimeError: syntax error/, error.message)
+    assert_equal "one\n", bytes(path)
+    assert_empty leftovers
+  end
+
+  def test_failed_rename_restores_every_original
+    a = file_with("one\n", "a.txt")
+    b = file_with("two\n", "b.txt")
+    calls = 0
+    renamer = lambda do |from, to|
+      calls += 1
+      raise Errno::EACCES, to if calls == 4 # the move of the second copy into place
+
+      File.rename(from, to)
+    end
+    texts = { a => "1\n", b => "2\n" }
+    assert_raises(Errno::EACCES) { ClaudeRuby::Transaction.new(texts, renamer:).commit }
+    assert [a, b].all? { |path| File.exist?(path) }, "a failed rename must restore every original"
+    assert_equal ["one\n", "two\n"], [bytes(a), bytes(b)]
+    assert_empty leftovers
+  end
+
+  def test_edit_all_refuses_a_path_given_twice
+    path = file_with("one\n")
+    assert_raises(ArgumentError) { Text.edit_all(path, path) { flunk } }
+  end
+
   def test_unchanged_text_is_not_written
     path = file_with("one\n")
     past = Time.at(0)
