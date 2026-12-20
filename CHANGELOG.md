@@ -4,6 +4,7 @@
 
 - `Issue.comment(repo, number, draft)` posts a clean draft as a comment on an issue or a pull request, compares the stored body with the draft byte for byte, and returns `Issue::Comment` (`id`, `url`). A draft with findings raises `Draft::Error` and sends nothing.
 - The `placeholder` rule of `Words` also finds a named placeholder such as `{{results}}` in prose, so a draft that still waits for a value cannot be sent. Code spans and fenced blocks are not checked.
+- `Text.edit_all(*paths, check:)` edits a group of files as one transaction: each changed text goes to a copy next to its file, the `check:` callable gets `{path => copy}`, and only when every copy passes are the originals backed up and the copies renamed into place. A failed change, check or rename leaves every file of the group as it was. `Text.edit(path, check:)` is the same with one file, and `Text.write` writes through a copy too.
 - `Gh#json` passes `input:` to `gh`, as `Gh#run` does.
 
 ## 0.5.1

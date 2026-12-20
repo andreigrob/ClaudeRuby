@@ -156,6 +156,7 @@ puts ClaudeRuby::Diff.lines(before, after)
 - an anchor is a String or a Regexp; anything else, such as the `nil` from a `text[/pattern/]` that found nothing, raises `ArgumentError` with the file name;
 - replacement text is literal: `\1`, `\\` and `\&` are not expanded;
 - all changes in one `edit` block are written once, at the end; if one fails, the file is unchanged;
+- it writes each changed file to a copy next to it, runs the `check:` callable on the copies, and only when every copy passes does it move the copies over the originals; `Text.edit_all` does this for a group of files, so a failed change, a failed check or a failed rename changes no file of the group;
 - it refuses to edit a file that already contains CR, because converting committed line endings is forbidden;
 - it accepts Git Bash paths such as `/c/work/...`.
 
@@ -206,6 +207,11 @@ ClaudeRuby::Text.edit(ARGV[0]) do |file|
   file.insert_before_line("end", "log(result)") # whole lines, with the indentation of the line
   file.insert_after_line("def run", "start")
 end
+
+ClaudeRuby::Text.edit_all("a.rb", "b.rb", check: ->(copies) { system("ruby", "-c", *copies.values) }) do |files|
+  files["a.rb"].replace("old_name", "new_name")
+  files["b.rb"].replace("old_name", "new_name")
+end # both files change, or neither
 
 ClaudeRuby::Text.create("docs/new.md", text)  # fails if the file exists; creates folders
 ClaudeRuby::Text.write("out/report.md", text) # creates or replaces the whole file
@@ -314,9 +320,12 @@ The parts are independent of each other, except that `Uml` reads files through `
 ```mermaid
 classDiagram
   %% allow members Buffer: one method per kind of edit, each checking its anchor count
+  %% allow members Text: the file facade, one method per file operation
+  %% allow dependencies Text: facade over the buffer, the transaction, paths, LF and its error
   class Text {
     +read(path) String
-    +edit(path)
+    +edit(path, check)
+    +edit_all(paths, check)
     +create(path, text)
     +write(path, text)
     +lf!(paths)
@@ -333,6 +342,9 @@ classDiagram
     +insert_before_line(line, addition, count)
     +delete(anchor, count)
   }
+  class Transaction {
+    +commit()
+  }
   class Lf {
     +lf(text) String
   }
@@ -341,6 +353,9 @@ classDiagram
   }
   class EditError
   Text ..> Buffer : yields
+  Text ..> Transaction : replaces files
+  Transaction ..> Lf : writes LF
+  Transaction ..> EditError : raises
   Text ..> Path : converts paths
   Text ..> Lf : writes LF
   Text ..> EditError : raises
@@ -512,13 +527,14 @@ sequenceDiagram
   end
 ```
 
-`Text.edit` changes a file once, after all changes in the block succeed:
+`Text.edit` and `Text.edit_all` change the files once, after all changes in the block succeed and every copy passes the check:
 
 ```mermaid
 sequenceDiagram
   participant Script
   participant Text
   participant Buffer
+  participant Transaction
   participant Disk
   Script->>Text: edit(path) { |file| ... }
   Text->>Disk: binread, UTF-8
@@ -528,9 +544,16 @@ sequenceDiagram
   Script->>Buffer: replace / replace_line / insert_* / delete
   Buffer->>Buffer: check anchor count, else raise EditError
   Script-->>Text: block returns
-  alt text changed
-    Text->>Disk: binwrite (LF)
+alt text changed
+  Text->>Transaction: commit(changed texts, check)
+  Transaction->>Disk: binwrite each copy (LF)
+  Transaction->>Transaction: check copies, else raise EditError
+  Transaction->>Disk: rename originals to backups, copies into place
+  alt a rename fails
+    Transaction->>Disk: rename backups back
   end
+  Transaction->>Disk: delete backups and copies
+end
 ```
 
 ## Tests

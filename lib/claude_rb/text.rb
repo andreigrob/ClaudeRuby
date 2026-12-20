@@ -3,6 +3,7 @@ require_relative "errors"
 require_relative "lf"
 require_relative "path"
 require_relative "buffer"
+require_relative "transaction"
 
 module ClaudeRuby
   # Reads and writes UTF-8 text files byte for byte, writing LF newlines only.
@@ -16,15 +17,27 @@ module ClaudeRuby
         text
       end
 
-      # Yields a Buffer and writes the file once, after the block returns, only if the text changed.
-      # When any change fails, the file stays as it was.
-      def edit(path)
-        path = Path.from(path)
-        original = read(path)
-        require_lf(path, original)
-        buffer = Buffer.new(path, original)
-        yield buffer
-        File.binwrite(path, buffer.text) unless buffer.text == original
+      # Yields a Buffer for one file; see edit_all.
+      def edit(path, check: nil)
+        edit_all(path, check:) { |files| yield files.fetch(path) }
+      end
+
+      # Yields {path => Buffer} for a group of files. After the block, each changed text is written to a
+      # copy, check gets {path => copy}, and only when every copy passes do the copies replace the
+      # originals. A failed change, a failed check or a failed rename leaves every file as it was.
+      # O(n) time in the total size of the files.
+      def edit_all(*paths, check: nil)
+        paths = paths.flatten
+        twice = paths.map { |path| Path.from(path) }.tally.select { |_, count| count > 1 }.keys
+        raise ArgumentError, "Give each path once: #{twice.join(', ')}." unless twice.empty?
+
+        files = paths.to_h { |path| [path, buffer_for(Path.from(path))] }
+        originals = files.transform_values(&:text)
+        yield files
+        changed = files.reject { |path, buffer| buffer.text == originals[path] }
+        return if changed.empty?
+
+        Transaction.new(changed.to_h { |path, buffer| [Path.from(path), buffer.text] }, check:).commit
       end
 
       def create(path, text)
@@ -36,8 +49,7 @@ module ClaudeRuby
 
       def write(path, text)
         path = Path.from(path)
-        FileUtils.mkdir_p(File.dirname(path))
-        File.binwrite(path, Lf.lf(text))
+        Transaction.new({ path => text }).commit
       end
 
       def lf!(*paths)
@@ -68,6 +80,12 @@ module ClaudeRuby
       end
 
       private
+
+      def buffer_for(path)
+        text = read(path)
+        require_lf(path, text)
+        Buffer.new(path, text)
+      end
 
       def require_lf(path, text)
         return unless text.include?("\r")
