@@ -5,6 +5,7 @@ module ClaudeRuby
   # Files an issue from a clean draft, and proves that GitHub stored the text as sent.
   module Issue
     Filed = Data.define(:number, :url, :missing_labels)
+    Comment = Data.define(:id, :url)
 
     # Creates the issue, reads its body back, then adds each label. Raises Gh::Error when the stored
     # body differs from the draft. A label that GitHub refuses (for example, without triage
@@ -17,6 +18,16 @@ module ClaudeRuby
       raise Gh::Error, "The body of #{url} differs from the draft as stored." unless post.body.stored_as?(stored)
 
       Filed.new(number, url, labels.reject { |label| labeled?(gh, repo, number, label) })
+    end
+
+    # Posts a clean draft as a comment on an issue or pull request, then reads the stored body from the
+    # reply. Raises Draft::Error for a draft with findings (nothing is sent), and Gh::Error when the
+    # stored body differs from the draft. O(n) time in the body length.
+    def self.comment(repo, number, draft, gh: Gh.new)
+      posted = gh.json("api", "repos/#{repo}/issues/#{number}/comments", "-X", "POST", "-F", "body=@-", input: draft.clean!.text)
+      raise Gh::Error, "The comment #{posted["html_url"]} differs from the draft as stored." unless draft.stored_as?(posted.fetch("body").to_s)
+
+      Comment.new(posted.fetch("id"), posted.fetch("html_url"))
     end
 
     def self.labeled?(gh, repo, number, label)

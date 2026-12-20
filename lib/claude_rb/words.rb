@@ -9,7 +9,7 @@ module ClaudeRuby
     RULES = {
       first_person: %r{\bI\b(?!/)|\b(?:[Mm]e|[Mm]y|[Mm]ine|[Ww]e|[Uu]s|[Oo]urs?)\b},
       attribution: /^(?:Co-Authored-By:|.*Generated with \[?Claude)/i,
-      placeholder: /#FOLLOWUP\b|\bTODO\b|\bTBD\b|\bXXX\b/
+      placeholder: /#FOLLOWUP\b|\bTODO\b|\bTBD\b|\bXXX\b|\{\{[\w-]+\}\}/
     }.freeze
     FENCE = /\A\s*(?:```|~~~)/
     CODE_SPAN = /`[^`\n]*`/

@@ -24,6 +24,8 @@ class WordsTest < Minitest::Test
 
   def test_finds_placeholders
     assert_equal [[:placeholder, 1, "#FOLLOWUP"]], findings("Follow-up: #FOLLOWUP")
+    assert_equal [[:placeholder, 1, "{{core-tests}}"]], findings("Results: {{core-tests}}")
+    assert_empty findings("A map: `{{key}}`, and a block { x }.\n```\n{{value}}\n```")
   end
 
   def test_checks_only_the_named_rules

@@ -253,7 +253,7 @@ ruby "$script" docs/design.md diagram.mmd
 
 ## Commit
 
-`ClaudeRuby::Commit` checks a commit message against the rules a repository chooses. `Words` holds the text rules that commits and GitHub drafts share: first person outside code, attribution lines, and placeholders (`#FOLLOWUP`, `TODO`, `TBD`, `XXX`).
+`ClaudeRuby::Commit` checks a commit message against the rules a repository chooses. `Words` holds the text rules that commits and GitHub drafts share: first person outside code, attribution lines, and placeholders (`#FOLLOWUP`, `TODO`, `TBD`, `XXX`, and a named one such as `{{results}}`).
 
 ```ruby
 require "claude_rb"
@@ -283,6 +283,7 @@ issue = ClaudeRuby::Draft::Post.read("drafts/issue.md")         # title from lin
 issue.body.findings                                             # => [] when the draft is clean
 filed = ClaudeRuby::Issue.file("owner/repo", issue, labels: %w[P2])
 filed.missing_labels                                            # labels GitHub refused, to report
+comment = ClaudeRuby::Issue.comment("owner/repo", 41, ClaudeRuby::Draft.read("drafts/comment.md")) # read back and compared; comment.url
 post = ClaudeRuby::Draft::Post.read("drafts/pr.md")
 post = post.with(body: post.body.fill("#<issue>", "##{filed.number}", count: 2))
 pr = ClaudeRuby::PR.open("owner/repo", base: "main", head: "me:topic", post:)
@@ -300,8 +301,8 @@ event&.conclusion                                               # "success" or "
 
 - `Draft.new(text, rules:)` takes the `Words` rules that apply. A repository that adds attribution lines to its pull requests leaves `:attribution` out.
 - `Draft#fill(placeholder, value, count:)` replaces a placeholder literally, and raises `Draft::Error` unless it occurs exactly `count` times.
-- `PR.open`, `update`, `reply` and `Issue.file` refuse a draft with findings (`Draft::Error`, every finding listed) and send nothing.
-- `Gh::Error` names the command and the message from `gh`; `PR.open`, `update` and `Issue.file` raise it too when the body read back differs from the draft by any byte, a CR included.
+- `PR.open`, `update`, `reply`, `Issue.file` and `Issue.comment` refuse a draft with findings (`Draft::Error`, every finding listed) and send nothing.
+- `Gh::Error` names the command and the message from `gh`; `PR.open`, `update`, `Issue.file` and `Issue.comment` raise it too when the body read back differs from the draft by any byte, a CR included.
 - `Watch#wait(*events, timeout:)` waits with `gh event listen` for the first of `:review`, `:state`, `:head`, `:conflict` and `:checks` (the table `Watch::EVENTS`), and returns a `Watch::Event` (`type`, `api_url`, `conclusion`), or nil when the timeout ends the wait. The timeout is seconds or a gh duration (`"30m"`). An unknown name, or a timeout of another type, raises `ArgumentError` and sends nothing; gh output that is not a known event raises `Gh::Error`, which quotes it. Events are thin and earlier ones are not replayed: read the pull request after each event. `Gh::Error#status` is gh's exit status.
 
 ## Architecture
@@ -471,6 +472,7 @@ classDiagram
   }
   class Issue {
     +file(repo, post, labels, gh)$ Filed
+    +comment(repo, number, draft, gh)$ Comment
   }
   class Lf {
     +lf(text)$ String

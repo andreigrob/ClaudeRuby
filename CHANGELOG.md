@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- `Issue.comment(repo, number, draft)` posts a clean draft as a comment on an issue or a pull request, compares the stored body with the draft byte for byte, and returns `Issue::Comment` (`id`, `url`). A draft with findings raises `Draft::Error` and sends nothing.
+- The `placeholder` rule of `Words` also finds a named placeholder such as `{{results}}` in prose, so a draft that still waits for a value cannot be sent. Code spans and fenced blocks are not checked.
+- `Gh#json` passes `input:` to `gh`, as `Gh#run` does.
+
 ## 0.5.1
 
 - A refused `claude_rb` call (a malformed target, a missing `CLAUDE_RB_SCRIPTS`, an existing file) prints its reason on one line, `claude_rb script: <reason>`, and exits with status 1, without a Ruby backtrace. Other errors keep their backtrace.
