@@ -255,7 +255,7 @@ ruby "$script" docs/design.md diagram.mmd
 - The number of types is not limited: many small types are fine when they make the code more elegant.
 - Layers are named in Mermaid comments, from the top layer down: `%% layer <Name>: <Type>, <Type>`. A type may depend on its own layer and on lower layers. Types in no layer are not checked, and a type in two layers is a finding.
 - A limit breach is accepted when the diagram states why, in a Mermaid comment: `%% allow members <Type>: <reason>`, `%% allow dependencies <Type>: <reason>`. A duplicate method is accepted with `%% allow duplicates <method>: <reason>`. A cycle or a layer finding cannot be accepted.
-- The CLI is a global npm package: `npm install -g @mermaid-js/mermaid-cli`.
+- The CLI is a global npm package: `npm install -g @mermaid-js/mermaid-cli`. It is found on `PATH` as `mmdc` (`mmdc.cmd` or `mmdc.exe` on Windows); a missing CLI raises `RenderError` with that command. `CLAUDE_RB_MMDC_PUPPETEER_CONFIG` names a puppeteer config file that mmdc gets with `-p`, for example `{"args":["--no-sandbox"]}` where headless Chrome needs it.
 
 ## Commit
 

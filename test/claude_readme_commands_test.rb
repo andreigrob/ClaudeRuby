@@ -56,7 +56,7 @@ class ClaudeReadmeCommandsTest < Minitest::Test
   end
 
   def test_uml_check_command_counts_the_diagrams
-    skip "mmdc is not installed" unless system(ClaudeRuby::Uml::Mmdc::COMMAND, "--version", out: File::NULL, err: File::NULL)
+    assert ClaudeRuby::Uml::Mmdc.command, "mmdc is not on PATH; install it with #{ClaudeRuby::Uml::Mmdc::INSTALL}"
     run_example("Uml.check") do |output, _dir|
       assert_equal "2 diagrams pass\n", output
     end
@@ -71,9 +71,8 @@ class ClaudeReadmeCommandsTest < Minitest::Test
     assert_equal 0, stdout_crs(%q($stdout.binmode; print "a\nb\n"))
   end
 
-  def test_stdout_in_text_mode_writes_crlf_on_windows
-    skip "only Windows converts newlines on standard output" unless Gem.win_platform?
-    assert_equal 2, stdout_crs(%q(print "a\nb\n"))
+  def test_stdout_in_text_mode_writes_crlf_only_on_windows
+    assert_equal Gem.win_platform? ? 2 : 0, stdout_crs(%q(print "a\nb\n"))
   end
 
   def test_commit_example_prints_no_findings
