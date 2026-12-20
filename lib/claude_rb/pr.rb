@@ -21,6 +21,8 @@ module ClaudeRuby
     REPLY = "mutation($id: ID!, $body: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { id } } }"
     RESOLVE = "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
 
+    attr_reader :repo, :number
+
     # Opens a pull request from head into base with a clean post, reads the body back, and returns the PR.
     # Raises Gh::Error when GitHub stored a different body.
     def self.open(repo, base:, head:, post:, gh: Gh.new)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- `Usage.from_status(json_text)` reads the 5-hour and weekly rate limits from the JSON that Claude Code sends to a status line command; `#line` gives one status line (`5h 37% · 7d 12%`), and `#save(path)` writes the windows and the time of writing as JSON.
+- `PR#number` and `PR#repo` return the pull request's number and repository, so the result of `PR.open` names the pull request it created.
+
 ## 0.6.0
 
 - `Issue.comment(repo, number, draft)` posts a clean draft as a comment on an issue or a pull request, compares the stored body with the draft byte for byte, and returns `Issue::Comment` (`id`, `url`). A draft with findings raises `Draft::Error` and sends nothing.
