@@ -197,6 +197,8 @@ class GithubTest < Minitest::Test
     args, input = gh.calls.first
     assert_equal %w[pr create --repo o/r --base main --head me:topic], args.first(8)
     assert_equal "Fixes #6.\n", input
+    assert_respond_to pr, :number, "PR.open must return a PR that names the created pull request"
+    assert_equal 7, pr.number
   end
 
   def test_pr_open_raises_when_github_stored_another_body

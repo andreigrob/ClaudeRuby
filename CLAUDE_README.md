@@ -311,6 +311,23 @@ event&.conclusion                                               # "success" or "
 - `Gh::Error` names the command and the message from `gh`; `PR.open`, `update`, `Issue.file` and `Issue.comment` raise it too when the body read back differs from the draft by any byte, a CR included.
 - `Watch#wait(*events, timeout:)` waits with `gh event listen` for the first of `:review`, `:state`, `:head`, `:conflict` and `:checks` (the table `Watch::EVENTS`), and returns a `Watch::Event` (`type`, `api_url`, `conclusion`), or nil when the timeout ends the wait. The timeout is seconds or a gh duration (`"30m"`). An unknown name, or a timeout of another type, raises `ArgumentError` and sends nothing; gh output that is not a known event raises `Gh::Error`, which quotes it. Events are thin and earlier ones are not replayed: read the pull request after each event. `Gh::Error#status` is gh's exit status.
 
+## Usage
+
+`ClaudeRuby::Usage` reads the JSON that Claude Code sends to a status line command, and keeps the used shares of the 5-hour and weekly rate limits. A status line script saves them where a session can read them:
+
+```ruby
+require "claude_rb"
+
+usage = ClaudeRuby::Usage.from_status(ClaudeRuby::Text.stdin)
+usage.save(File.join(Dir.home, ".claude", "usage.json"))
+$stdout.binmode
+print usage.line # 5h 37% · 7d 12%
+```
+
+- `from_status(json_text)` gives a nil window when the input, its `rate_limits` object or the window is absent; `line` shows such a share as `?`.
+- `to_h` and the saved file hold `used_percentage` and `resets_at` (Unix seconds) for each window; the file also holds `written_at`.
+- The rate limits are percentages: the `rate_limits` object holds no token counts.
+
 ## Architecture
 
 The parts are independent of each other, except that `Uml` reads files through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit` and `Scripts`.
@@ -369,7 +386,7 @@ classDiagram
 ```mermaid
 classDiagram
   %% layer Program: Cli
-  %% layer Library: Text, Commit, Command, Diff, Scripts
+  %% layer Library: Text, Commit, Command, Diff, Scripts, Usage
   %% layer Base: Lf
   class Cli {
     +COMMANDS Hash
@@ -377,6 +394,12 @@ classDiagram
   }
   class Scripts {
     +save(target, text, root, time)$ String
+  }
+  class Usage {
+    +from_status(json_text)$ Usage
+    +to_h() Hash
+    +line() String
+    +save(path, time)
   }
   class Command {
     +capture(command, chdir)$ String
@@ -395,6 +418,7 @@ classDiagram
   Scripts ..> Text : creates files
   Command ..> Lf : returns LF
   Diff *-- Change : lists
+  Usage ..> Text : writes the file
 ```
 
 `Uml`: the `ClaudeRuby::Uml` facade renders through the `Mmdc` boundary, which tests replace with a fake renderer, and reviews through `Diagram` and `Review`.
