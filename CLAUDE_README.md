@@ -355,14 +355,14 @@ ruby "$script" path/to/file
 `ClaudeRuby::Dotnet` is the one boundary around the `dotnet` CLI. `build(project, log:)` builds in Release; `test(project, filter:, trx:, log:)` runs the built tests (`--no-build`) that match the filter, with a trx logger. Both save the whole output as LF text in `log`, and return a `Dotnet::Result` (`status`, `summary`, `log`, `success?`): a failed build or test is a result, not an exception. `command:` replaces `["dotnet"]`, for a stand-in in tests.
 
 ```sh
-script=$(claude_rb script demo/build-and-test <<'RB'
+script=$(claude_rb script demo/build-and-test <<'RUBY'
 require "claude_rb"
 
 project, filter = ARGV
 build = ClaudeRuby::Dotnet.build(project, log: "logs/build.log")
 abort build.summary unless build.success?
 puts ClaudeRuby::Dotnet.test(project, filter:, trx: "logs/test.trx", log: "logs/test.log").summary
-RB
+RUBY
 )
 ruby "$script" test/App.Tests/App.Tests.csproj "FullyQualifiedName~Parsing"
 ```
