@@ -1,12 +1,17 @@
 require "json"
 require "time"
+require "date"
 require_relative "text"
 
 module ClaudeRuby
   # The used shares of the 5-hour and weekly rate limits, read from the JSON that Claude Code sends to its status line command.
   class Usage
     WINDOWS = { "five_hour" => "5h", "seven_day" => "7d" }.freeze
-    Window = Data.define(:used_percentage, :resets_at)
+Window = Data.define(:used_percentage, :resets_at)
+# The 5-hour block that /usage prints: its share and the countdown to its reset.
+FIVE_HOUR_PASTE = /5-hour limit\s+(\d+)%\s+Resets[^\n]*\s+in (?:(\d+)h)?\s*(?:(\d+)m)?/
+# The weekly block that /usage prints: its share and the local day and time of its reset.
+WEEKLY_PASTE = /Weekly limit\s+(\d+)%\s+Resets \w+ (\d{1,2}) (\w{3}) at (\d{1,2}):(\d{2})/
 
     attr_reader :windows
 
@@ -21,7 +26,28 @@ module ClaudeRuby
     def self.window(data)
       data && Window.new(data["used_percentage"], data["resets_at"])
     end
-    private_class_method :window
+private_class_method :window
+
+# Reads the text that /usage prints, also inside a longer prompt; a block it does not hold gives a nil window.
+# O(n) time in the text length.
+def self.from_paste(text, now: Time.now)
+  new("five_hour" => five_hour_paste(text, now), "seven_day" => weekly_paste(text, now))
+end
+
+def self.five_hour_paste(text, now)
+  match = FIVE_HOUR_PASTE.match(text) or return nil
+  Window.new(match[1].to_i, now.to_i + match[2].to_i * 3600 + match[3].to_i * 60)
+end
+
+# The printed reset has no year: a date earlier than now belongs to the next year.
+def self.weekly_paste(text, now)
+  match = WEEKLY_PASTE.match(text) or return nil
+  day, month, hour, minute = match[2].to_i, Date::ABBR_MONTHNAMES.index(match[3]), match[4].to_i, match[5].to_i
+  reset = Time.local(now.year, month, day, hour, minute)
+  reset = Time.local(now.year + 1, month, day, hour, minute) if reset < now
+  Window.new(match[1].to_i, reset.to_i)
+end
+private_class_method :five_hour_paste, :weekly_paste
 
     def initialize(windows)
       @windows = windows

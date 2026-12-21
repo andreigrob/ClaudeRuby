@@ -1,6 +1,6 @@
 # ClaudeRuby guide
 
-The guide for writing Ruby scripts and editing files with the `claude_rb` gem (module `ClaudeRuby`). Load it with `require "claude_rb"` or `ruby -rclaude_rb`, once the gem is installed (`gem install claude_rb`) and on the gem path.
+The guide for writing Ruby scripts and editing files with the `claude_rb` gem (module `ClaudeRuby`). Load it with `require "claude_rb"` or `ruby -rclaude_rb`, once the gem is installed (`gem install claude_rb`) and on the gem path. The install brings its runtime dependencies (date, fileutils, json, psych, time and tmpdir) at the versions the gem is tested with.
 
 ## Using Ruby
 
@@ -331,6 +331,15 @@ print usage.line # 5h 37% · 7d 12%
 - `save` writes nothing when no window is known (`known?` is false), so the file keeps the shares saved last.
 - `to_h` and the saved file hold `used_percentage` and `resets_at` (Unix seconds) for each window; the file also holds `written_at`.
 - The rate limits are percentages: the `rate_limits` object holds no token counts.
+- `from_paste(text, now:)` reads the text that `/usage` prints, also inside a longer prompt, so a prompt hook can save the shares a user pastes. The 5-hour reset is `now` plus the printed countdown; the weekly reset is the printed local day and time, in the next year when that date is earlier than `now`. A text without a block gives a nil window, and `save` then keeps the file.
+
+```ruby
+require "claude_rb"
+
+paste = "5-hour limit\n13%\nResets at 19:40\nin 4h 35m\nWeekly limit\n83%\nResets Tue 22 Dec at 14:00\n"
+usage = ClaudeRuby::Usage.from_paste(paste, now: Time.local(2026, 12, 21, 15, 5))
+puts usage.line # 5h 13% · 7d 83%
+```
 
 ## Dotnet
 
@@ -439,6 +448,7 @@ classDiagram
   }
   class Usage {
     +from_status(json_text)$ Usage
+    +from_paste(text, now)$ Usage
     +to_h() Hash
     +line() String
     +save(path, time)
