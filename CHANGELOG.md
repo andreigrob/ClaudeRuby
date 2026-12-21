@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+
+- `Usage#save(path)` writes nothing when no window is known, so a status line script run without Claude Code's input keeps the shares saved last. `Usage#known?` tells whether at least one window is known.
+
 ## 0.7.0
 
 - `Usage.from_status(json_text)` reads the 5-hour and weekly rate limits from the JSON that Claude Code sends to a status line command; `#line` gives one status line (`5h 37% · 7d 12%`), and `#save(path)` writes the windows and the time of writing as JSON.
