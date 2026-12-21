@@ -35,8 +35,8 @@ class ClaudeReadmeCommandsTest < Minitest::Test
     run_script(code, args, &)
   end
 
-  def test_the_guide_has_the_four_script_examples
-    assert_equal 4, scripts.size, "Update this test when a script example is added or removed."
+  def test_the_guide_has_the_five_script_examples
+    assert_equal 5, scripts.size, "Update this test when a script example is added or removed."
   end
 
   def test_the_guide_has_no_ruby_e_command
@@ -46,6 +46,13 @@ class ClaudeReadmeCommandsTest < Minitest::Test
   def test_one_line_edit_replaces_the_text
     run_example('file.replace("old text"') do |_output, dir|
       assert_equal "new text\n", ClaudeRuby::Text.read(File.join(dir, "path/to/file"))
+    end
+  end
+
+  def test_mutant_example_mutates_during_the_block_and_restores_after
+    run_example("Mutant.run") do |output, dir|
+      assert_equal "mutant\nold text\n", output
+      assert_equal "old text\n", ClaudeRuby::Text.read(File.join(dir, "path/to/file"))
     end
   end
 

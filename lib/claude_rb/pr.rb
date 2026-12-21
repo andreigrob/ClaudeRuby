@@ -1,3 +1,4 @@
+require "date"
 require_relative "gh"
 require_relative "draft"
 
@@ -6,6 +7,7 @@ module ClaudeRuby
   class PR
     Thread = Data.define(:id, :path, :line, :body, :resolved)
     Preview = Data.define(:text, :removed, :added)
+    Found = Data.define(:repo, :number, :title, :state, :url)
 
     THREADS = <<~GRAPHQL
       query($owner: String!, $name: String!, $number: Int!) {
@@ -33,6 +35,19 @@ module ClaudeRuby
       raise Gh::Error, "The body of #{url} differs from the draft as stored." unless post.body.stored_as?(pr.body)
 
       pr
+    end
+
+    # The pull requests that `author` created on the UTC day `created` (a Date), oldest first.
+    # GitHub search reads the date in UTC. O(n log n) for n results.
+    def self.search(author:, created:, gh: Gh.new)
+      raise ArgumentError, "created must be a Date, not #{created.class}." unless created.is_a?(Date)
+
+      found = gh.json("search", "prs", "--author", author, "--created", created.iso8601,
+                      "--json", "repository,number,title,state,url,createdAt", "--limit", "100")
+      found.sort_by { |item| item["createdAt"] }.map do |item|
+        Found.new(repo: item["repository"]["nameWithOwner"], number: item["number"], title: item["title"],
+                  state: item["state"], url: item["url"])
+      end
     end
 
     def initialize(repo, number, gh: Gh.new)
