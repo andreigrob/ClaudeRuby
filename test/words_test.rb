@@ -22,6 +22,26 @@ class WordsTest < Minitest::Test
     assert_equal [[:attribution, 3, "Co-Authored-By:"]], findings("fix: x\n\nCo-Authored-By: Someone <a@b.c>")
   end
 
+ATTRIBUTION_LINES = [
+  "Assisted-by: Claude",
+  "Generated-By: a tool",
+  "AI-Assisted: yes",
+  "  co-authored-by: Someone <a@b.c>",
+  "Made with Claude",
+  "Written using Claude Code",
+  "Reviewed by Someone <noreply@anthropic.com>",
+].freeze
+
+def test_finds_every_form_of_attribution
+  ATTRIBUTION_LINES.each do |line|
+    assert_equal [:attribution], findings(line).map(&:first), "an attribution line must be found: #{line}"
+  end
+end
+
+def test_keeps_sign_off_and_plain_mentions
+  assert_empty findings("Signed-off-by: Someone <a@b.c>\n\nThe Claude API returns JSON.")
+end
+
   def test_finds_placeholders
     assert_equal [[:placeholder, 1, "#FOLLOWUP"]], findings("Follow-up: #FOLLOWUP")
     assert_equal [[:placeholder, 1, "{{core-tests}}"]], findings("Results: {{core-tests}}")

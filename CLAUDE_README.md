@@ -259,7 +259,7 @@ ruby "$script" docs/design.md diagram.mmd
 
 ## Commit
 
-`ClaudeRuby::Commit` checks a commit message against the rules a repository chooses. `Words` holds the text rules that commits and GitHub drafts share: first person outside code, attribution lines, and placeholders (`#FOLLOWUP`, `TODO`, `TBD`, `XXX`, and a named one such as `{{results}}`).
+`ClaudeRuby::Commit` checks a commit message against the rules a repository chooses. `Words` holds the text rules that commits and GitHub drafts share: first person outside code, attribution lines (the trailers `Co-Authored-By`, `Assisted-By`, `Generated-By` and `AI-Assisted` in any case, a line that says it was generated, made, written or created with, by or using Claude, and `noreply@anthropic.com`; `Signed-off-by` is allowed), and placeholders (`#FOLLOWUP`, `TODO`, `TBD`, `XXX`, and a named one such as `{{results}}`).
 
 ```ruby
 require "claude_rb"

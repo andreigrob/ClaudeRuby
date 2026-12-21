@@ -6,9 +6,12 @@ module ClaudeRuby
       def to_s = "line #{line}: #{rule.to_s.tr('_', ' ')} (#{excerpt})"
     end
 
+    # Trailer names that credit a co-author or a tool. Signed-off-by is a sign-off, not attribution.
+    ATTRIBUTION_TRAILERS = %w[Co-Authored-By Assisted-By Generated-By AI-Assisted].freeze
+
     RULES = {
       first_person: %r{\bI\b(?!/)|\b(?:[Mm]e|[Mm]y|[Mm]ine|[Ww]e|[Uu]s|[Oo]urs?)\b},
-      attribution: /^(?:Co-Authored-By:|.*Generated with \[?Claude)/i,
+      attribution: /^\s*(?:#{ATTRIBUTION_TRAILERS.join("|")}):|(?:Generated|Made|Written|Created) (?:with|by|using) \[?Claude|noreply@anthropic\.com/i,
       placeholder: /#FOLLOWUP\b|\bTODO\b|\bTBD\b|\bXXX\b|\{\{[\w-]+\}\}/
     }.freeze
     FENCE = /\A\s*(?:```|~~~)/
