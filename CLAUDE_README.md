@@ -290,6 +290,8 @@ issue.body.findings                                             # => [] when the
 filed = ClaudeRuby::Issue.file("owner/repo", issue, labels: %w[P2])
 filed.missing_labels                                            # labels GitHub refused, to report
 comment = ClaudeRuby::Issue.comment("owner/repo", 41, ClaudeRuby::Draft.read("drafts/comment.md")) # read back and compared; comment.url
+related = ClaudeRuby::Issue.search("owner/repo", %w[Dispose read-only])   # Issue::Found items, open and closed, by number
+unfiled = ClaudeRuby::Issue.unfiled("owner/repo", [issue], author: "me") # drafts whose title no filed issue has
 post = ClaudeRuby::Draft::Post.read("drafts/pr.md")
 post = post.with(body: post.body.fill("#<issue>", "##{filed.number}", count: 2))
 pr = ClaudeRuby::PR.open("owner/repo", base: "main", head: "me:topic", post:)
@@ -311,6 +313,8 @@ yesterday = ClaudeRuby::PR.search(author: "me", created: Time.now.utc.to_date - 
 - `PR.open`, `update`, `reply`, `Issue.file` and `Issue.comment` refuse a draft with findings (`Draft::Error`, every finding listed) and send nothing.
 - `Gh::Error` names the command and the message from `gh`; `PR.open`, `update`, `Issue.file` and `Issue.comment` raise it too when the body read back differs from the draft by any byte, a CR included.
 - `PR.search(author:, created:)` lists the pull requests that the author created on one UTC day, as `PR::Found` (`repo`, `number`, `title`, `state`, `url`), oldest first. `created` is a `Date`; any other value raises `ArgumentError` and sends nothing.
+- `Issue.search(repo, terms)` lists the issues, open and closed, that match any term, each once, as `Issue::Found` (`number`, `title`, `state`, `url`), by number: the duplicate search before filing. No terms raise `ArgumentError` and send nothing.
+- `Issue.unfiled(repo, posts, author:)` returns the posts whose title matches no issue the author filed, open or closed, so a list of unfiled drafts comes from the tracker, not from notes.
 - **Date ranges:** a list for a day ("yesterday", "today") selects items by creation date in UTC, and the reply says so. Items from earlier days that are still in progress are named apart from the list, not mixed into it.
 - `Watch#wait(*events, timeout:)` waits with `gh event listen` for the first of `:review`, `:state`, `:head`, `:conflict` and `:checks` (the table `Watch::EVENTS`), and returns a `Watch::Event` (`type`, `api_url`, `conclusion`), or nil when the timeout ends the wait. The timeout is seconds or a gh duration (`"30m"`). An unknown name, or a timeout of another type, raises `ArgumentError` and sends nothing; gh output that is not a known event raises `Gh::Error`, which quotes it. Events are thin and earlier ones are not replayed: read the pull request after each event. `Gh::Error#status` is gh's exit status.
 
@@ -508,10 +512,14 @@ Gh#json: (*String args, ?input: String?) -> untyped
 ```rbs
 Issue.file: (String repo, Draft::Post post, ?labels: Array[String], ?gh: Gh) -> Filed
 Issue.comment: (String repo, Integer number, Draft draft, ?gh: Gh) -> Comment
+Issue.search: (String repo, Array[String] terms, ?gh: Gh) -> Array[Found]
+Issue.unfiled: (String repo, Array[Draft::Post] posts, author: String, ?gh: Gh) -> Array[Draft::Post]
 ```
 
 - `Issue.file`: Creates the issue, reads its body back, then adds each label.
 - `Issue.comment`: Posts a clean draft as a comment on an issue or pull request, then reads the stored body from the reply.
+- `Issue.search`: Lists the issues, open and closed, that match any of the search terms, each once, by number.
+- `Issue.unfiled`: Returns the posts whose title matches no issue that the author filed, open or closed.
 
 ### Lf
 
@@ -922,6 +930,8 @@ classDiagram
   class Issue {
     +file(repo, post, labels, gh)$ Filed
     +comment(repo, number, draft, gh)$ Comment
+    +search(repo, terms, gh)$ Array
+    +unfiled(repo, posts, author, gh)$ Array
   }
   class Lf {
     +lf(text)$ String

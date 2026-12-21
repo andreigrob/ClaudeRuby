@@ -62,6 +62,15 @@ end
   end
 
   module Issue
+    class Found < Data
+      attr_reader number: Integer
+      attr_reader title: String
+      attr_reader state: String
+      attr_reader url: String
+      def self.new: (Integer number, String title, String state, String url) -> instance
+                  | (number: Integer, title: String, state: String, url: String) -> instance
+    end
+
     class Filed < Data
       attr_reader number: Integer
       attr_reader url: String

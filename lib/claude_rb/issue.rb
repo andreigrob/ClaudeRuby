@@ -8,6 +8,8 @@ module ClaudeRuby
     Filed = Data.define(:number, :url, :missing_labels)
     # @rbs skip
     Comment = Data.define(:id, :url)
+    # @rbs skip
+    Found = Data.define(:number, :title, :state, :url)
 
     # Creates the issue, reads its body back, then adds each label. Raises Gh::Error when the stored
     # body differs from the draft. A label that GitHub refuses (for example, without triage
@@ -32,6 +34,29 @@ module ClaudeRuby
       raise Gh::Error, "The comment #{posted["html_url"]} differs from the draft as stored." unless draft.stored_as?(posted.fetch("body").to_s)
 
       Comment.new(posted.fetch("id"), posted.fetch("html_url"))
+    end
+
+    # Lists the issues, open and closed, that match any of the search terms, each once, by number.
+    # One gh call per term; O(k·m) time for k terms of at most m results.
+    #: (String repo, Array[String] terms, ?gh: Gh) -> Array[Found]
+    def self.search(repo, terms, gh: Gh.new)
+      raise ArgumentError, "Give at least one search term." if terms.empty?
+
+      found = terms.flat_map do |term|
+        gh.json("issue", "list", "--repo", repo, "--state", "all", "--search", term, "--json", "number,title,state,url", "--limit", "100")
+      end
+      found.to_h { |item| [item["number"], item] }.values.sort_by { |item| item["number"] }.map do |item|
+        Found.new(number: item["number"], title: item["title"], state: item["state"], url: item["url"])
+      end
+    end
+
+    # Returns the posts whose title matches no issue that the author filed, open or closed.
+    # One gh call; O(n + m) time for n posts and m filed issues (a Set of titles).
+    #: (String repo, Array[Draft::Post] posts, author: String, ?gh: Gh) -> Array[Draft::Post]
+    def self.unfiled(repo, posts, author:, gh: Gh.new)
+      filed = gh.json("issue", "list", "--repo", repo, "--author", author, "--state", "all", "--json", "title", "--limit", "1000")
+                .to_set { |item| item["title"] }
+      posts.reject { |post| filed.include?(post.title) }
     end
 
     #: (Gh gh, String repo, Integer number, String label) -> bool

@@ -7,6 +7,7 @@
 - `Signatures.scan(root)` reads the public methods and their inline signatures from `lib/`, and `Signatures.markdown(entries)` writes them as Markdown. `rake docs` regenerates the API reference in `README.md` and `CLAUDE_README.md` between `<!-- signatures:begin -->` and `<!-- signatures:end -->`, and a test fails when the reference is not current.
 - `Dotnet::Result#success?` compares the exit status with `== 0` instead of `.zero?`, so a result without a status (`nil`) is unsuccessful instead of raising `NoMethodError`.
 - `Text`'s methods are declared with `def self.` instead of `class << self`, which inline RBS does not read; the behavior is unchanged.
+- `Issue.search(repo, terms)` lists the issues, open and closed, that match any of the terms, each once, by number; `Issue.unfiled(repo, posts, author:)` returns the drafts whose title matches no issue the author filed.
 
 ## 0.9.0
 

@@ -140,10 +140,14 @@ Gh#json: (*String args, ?input: String?) -> untyped
 ```rbs
 Issue.file: (String repo, Draft::Post post, ?labels: Array[String], ?gh: Gh) -> Filed
 Issue.comment: (String repo, Integer number, Draft draft, ?gh: Gh) -> Comment
+Issue.search: (String repo, Array[String] terms, ?gh: Gh) -> Array[Found]
+Issue.unfiled: (String repo, Array[Draft::Post] posts, author: String, ?gh: Gh) -> Array[Draft::Post]
 ```
 
 - `Issue.file`: Creates the issue, reads its body back, then adds each label.
 - `Issue.comment`: Posts a clean draft as a comment on an issue or pull request, then reads the stored body from the reply.
+- `Issue.search`: Lists the issues, open and closed, that match any of the search terms, each once, by number.
+- `Issue.unfiled`: Returns the posts whose title matches no issue that the author filed, open or closed.
 
 ### Lf
 
