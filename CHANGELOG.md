@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0
+
+- `Usage.from_paste(text, now:)` reads the shares and resets that `/usage` prints, also inside a longer prompt, so a prompt hook can save them; a text without them gives nil windows.
+- Depends on date 3.7, fileutils 1.8.2, json 3.3, psych 5.5, time 0.5 and tmpdir 0.3.2 instead of Ruby's default copies.
+
 ## 0.8.1
 
 - The `attribution` rule also finds the trailers `Assisted-By`, `Generated-By` and `AI-Assisted`, an indented trailer, a line such as `Made with Claude` or `Written using Claude Code`, and the address `noreply@anthropic.com`. `Signed-off-by` stays allowed.

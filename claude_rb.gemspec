@@ -20,4 +20,12 @@ Gem::Specification.new do |spec|
   spec.bindir = "exe"
   spec.executables = ["claude_rb"]
   spec.extra_rdoc_files = ["README.md", "CLAUDE_README.md"]
+
+  # The libraries lib/ requires, at the versions it is tested with, not Ruby's default copies.
+  spec.add_dependency "date", ">= 3.7"
+  spec.add_dependency "fileutils", "~> 1.8", ">= 1.8.2"
+  spec.add_dependency "json", "~> 3.3"
+  spec.add_dependency "psych", "~> 5.5"
+  spec.add_dependency "time", ">= 0.5"
+  spec.add_dependency "tmpdir", ">= 0.3.2"
 end

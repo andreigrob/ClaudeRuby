@@ -5,6 +5,35 @@ require_relative "../lib/claude_rb/usage"
 
 class UsageTest < Minitest::Test
   FULL = '{"rate_limits":{"five_hour":{"used_percentage":37.4,"resets_at":1},"seven_day":{"used_percentage":12,"resets_at":2}}}'
+PASTE = "5-hour limit\n13%\nResets at 19:40\nin 4h 35m\nWeekly limit\n83%\nResets Tue 22 Dec at 14:00\n"
+NOW = Time.local(2026, 12, 21, 15, 5)
+
+def test_paste_gives_both_shares_and_their_resets
+  usage = ClaudeRuby::Usage.from_paste(PASTE, now: NOW)
+  assert_equal "5h 13% · 7d 83%", usage.line
+  assert_equal (NOW + (4 * 60 + 35) * 60).to_i, usage.windows["five_hour"].resets_at, "the 5-hour reset is now plus the countdown"
+  assert_equal Time.local(2026, 12, 22, 14, 0).to_i, usage.windows["seven_day"].resets_at, "the weekly reset is the printed local time"
+end
+
+def test_weekly_reset_before_now_falls_in_the_next_year
+  paste = PASTE.sub("Tue 22 Dec", "Tue 5 Jan")
+  usage = ClaudeRuby::Usage.from_paste(paste, now: Time.local(2026, 12, 30, 9, 0))
+  assert_equal Time.local(2027, 1, 5, 14, 0).to_i, usage.windows["seven_day"].resets_at, "a reset date earlier than now belongs to the next year"
+end
+
+def test_countdown_of_minutes_only
+  usage = ClaudeRuby::Usage.from_paste(PASTE.sub("in 4h 35m", "in 35m"), now: NOW)
+  assert_equal (NOW + 35 * 60).to_i, usage.windows["five_hour"].resets_at
+end
+
+def test_paste_inside_other_prompt_text
+  usage = ClaudeRuby::Usage.from_paste("Check the usage.\n\n#{PASTE}\nThen continue.", now: NOW)
+  assert_equal "5h 13% · 7d 83%", usage.line
+end
+
+def test_prompt_without_a_paste_gives_no_window
+  refute ClaudeRuby::Usage.from_paste("Annotate all code.", now: NOW).known?, "a prompt without /usage output must not change the saved shares"
+end
 
   def test_full_input_gives_both_shares
     usage = ClaudeRuby::Usage.from_status(FULL)
