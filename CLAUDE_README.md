@@ -303,12 +303,15 @@ end
 watch = ClaudeRuby::Watch.new("owner/repo", 42)
 event = watch.wait(:review, :checks, timeout: "30m")            # Watch::Event, or nil when the timeout ends the wait
 event&.conclusion                                               # "success" or "failure" for :checks; read the PR next
+yesterday = ClaudeRuby::PR.search(author: "me", created: Time.now.utc.to_date - 1) # PR::Found items, oldest first
 ```
 
 - `Draft.new(text, rules:)` takes the `Words` rules that apply. A repository that adds attribution lines to its pull requests leaves `:attribution` out.
 - `Draft#fill(placeholder, value, count:)` replaces a placeholder literally, and raises `Draft::Error` unless it occurs exactly `count` times.
 - `PR.open`, `update`, `reply`, `Issue.file` and `Issue.comment` refuse a draft with findings (`Draft::Error`, every finding listed) and send nothing.
 - `Gh::Error` names the command and the message from `gh`; `PR.open`, `update`, `Issue.file` and `Issue.comment` raise it too when the body read back differs from the draft by any byte, a CR included.
+- `PR.search(author:, created:)` lists the pull requests that the author created on one UTC day, as `PR::Found` (`repo`, `number`, `title`, `state`, `url`), oldest first. `created` is a `Date`; any other value raises `ArgumentError` and sends nothing.
+- **Date ranges:** a list for a day ("yesterday", "today") selects items by creation date in UTC, and the reply says so. Items from earlier days that are still in progress are named apart from the list, not mixed into it.
 - `Watch#wait(*events, timeout:)` waits with `gh event listen` for the first of `:review`, `:state`, `:head`, `:conflict` and `:checks` (the table `Watch::EVENTS`), and returns a `Watch::Event` (`type`, `api_url`, `conclusion`), or nil when the timeout ends the wait. The timeout is seconds or a gh duration (`"30m"`). An unknown name, or a timeout of another type, raises `ArgumentError` and sends nothing; gh output that is not a known event raises `Gh::Error`, which quotes it. Events are thin and earlier ones are not replayed: read the pull request after each event. `Gh::Error#status` is gh's exit status.
 
 ## Usage
@@ -329,9 +332,47 @@ print usage.line # 5h 37% · 7d 12%
 - `to_h` and the saved file hold `used_percentage` and `resets_at` (Unix seconds) for each window; the file also holds `written_at`.
 - The rate limits are percentages: the `rate_limits` object holds no token counts.
 
+## Dotnet
+
+`ClaudeRuby::Dotnet` is the one boundary around the `dotnet` CLI. `build(project, log:)` builds in Release; `test(project, filter:, trx:, log:)` runs the built tests (`--no-build`) that match the filter, with a trx logger. Both save the whole output as LF text in `log`, and return a `Dotnet::Result` (`status`, `summary`, `log`, `success?`): a failed build or test is a result, not an exception. `command:` replaces `["dotnet"]`, for a stand-in in tests.
+
+```sh
+script=$(claude_rb script demo/build-and-test <<'RUBY'
+require "claude_rb"
+
+project, filter = ARGV
+build = ClaudeRuby::Dotnet.build(project, log: "logs/build.log")
+abort build.summary unless build.success?
+puts ClaudeRuby::Dotnet.test(project, filter:, trx: "logs/test.trx", log: "logs/test.log").summary
+RUBY
+)
+ruby "$script" test/App.Tests/App.Tests.csproj "FullyQualifiedName~Parsing"
+```
+
+- **Reuse built tools:** when a tool the project builds (a formatter, a CLI) is not built in the current worktree, run the main clone's build of it rather than building it again, and name the build used. Build it in the worktree only when the change touches the tool itself.
+- **Syntax from the pinned compiler:** copy language syntax only from source that the project's pinned compiler builds (its own source tree), never from test inputs, samples or strings that a newer in-tree compiler compiles. Syntax that only the newer compiler accepts fails the pinned build.
+
+## Mutant
+
+`ClaudeRuby::Mutant` proves that a check fails without the code it tests. `Mutant.run(changes) { ... }` applies every `Mutant::Change` (`path`, `from`, `to`) in one all-or-nothing edit, where each `from` must occur exactly once, runs the block, and gives every file its original bytes back, also when the block raises. It returns the block's value.
+
+```sh
+script=$(claude_rb script demo/prove-checks <<'RUBY'
+require "claude_rb"
+
+change = ClaudeRuby::Mutant::Change.new(path: ARGV[0], from: "old text", to: "mutant")
+during = ClaudeRuby::Mutant.run([change]) { ClaudeRuby::Text.read(ARGV[0]) } # a test run goes here
+print during, ClaudeRuby::Text.read(ARGV[0]) # mutant, then old text again
+RUBY
+)
+ruby "$script" path/to/file
+```
+
+- **Mutants in one build:** several mutants can share one build when each test exercises exactly one check, because its input passes every other check (a valid start with an end before it; a negative start with a valid end). Name the test that each mutant fails. When two checks can fail the same test, give each mutant its own build.
+
 ## Architecture
 
-The parts are independent of each other, except that `Uml` reads files through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit` and `Scripts`.
+The parts are independent of each other, except that `Uml`, `Dotnet` and `Mutant` go through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit` and `Scripts`.
 
 `Text`: scripts call `Text`, which yields a `Buffer` to the edit block.
 
@@ -387,7 +428,7 @@ classDiagram
 ```mermaid
 classDiagram
   %% layer Program: Cli
-  %% layer Library: Text, Commit, Command, Diff, Scripts, Usage
+  %% layer Library: Text, Commit, Command, Diff, Scripts, Usage, Dotnet, Mutant
   %% layer Base: Lf
   class Cli {
     +COMMANDS Hash
@@ -420,6 +461,16 @@ classDiagram
   Command ..> Lf : returns LF
   Diff *-- Change : lists
   Usage ..> Text : writes the file
+  class Dotnet {
+    +build(project, log, command)$ Result
+    +test(project, filter, trx, log, command)$ Result
+  }
+  class Mutant {
+    +run(changes)$ Object
+  }
+  Dotnet ..> Text : writes the log
+  Dotnet ..> Lf : reads LF
+  Mutant ..> Text : edits all or nothing
 ```
 
 `Uml`: the `ClaudeRuby::Uml` facade renders through the `Mmdc` boundary, which tests replace with a fake renderer, and reviews through `Diagram` and `Review`.
@@ -468,6 +519,7 @@ classDiagram
 
 ```mermaid
 classDiagram
+  %% allow members PR: one method per pull request operation, each a single gh call
   %% layer Workflow: PR, Issue, Commit, Watch
   %% layer Text: Post, Draft
   %% layer Rules: Words, Gh, Lf
@@ -506,6 +558,7 @@ classDiagram
     +reply(thread, draft)
     +resolve(thread)
     +open(repo, base, head, post, gh)$ PR
+    +search(author, created, gh)$ Array
   }
   class Watch {
     +wait(events, timeout) Event

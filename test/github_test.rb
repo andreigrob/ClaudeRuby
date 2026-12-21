@@ -25,6 +25,23 @@ class GithubTest < Minitest::Test
     def json(*args, input: nil) = JSON.parse(run(*args, input:))
   end
 
+def found(repo, number, created)
+  { "repository" => { "nameWithOwner" => repo }, "number" => number, "title" => "t#{number}", "state" => "merged",
+    "url" => "https://github.com/#{repo}/pull/#{number}", "createdAt" => created }
+end
+
+def test_search_lists_the_pull_requests_of_one_utc_day_in_creation_order
+  gh = FakeGh.new(JSON.generate([found("o/b", 9, "2026-12-20T15:00:00Z"), found("o/a", 3, "2026-12-20T01:00:00Z")]))
+  prs = ClaudeRuby::PR.search(author: "me", created: Date.new(2026, 12, 20), gh:)
+  assert_equal [["o/a", 3], ["o/b", 9]], prs.map { |pr| [pr.repo, pr.number] }
+  assert_equal %w[search prs --author me --created 2026-12-20], gh.calls.first[0].first(6)
+end
+
+def test_search_requires_a_date
+  error = assert_raises(ArgumentError) { ClaudeRuby::PR.search(author: "me", created: "2026-12-20", gh: FakeGh.new) }
+  assert_match(/Date/, error.message)
+end
+
   def body(text) = JSON.generate("body" => text)
 
   def check_event(type, conclusion = "failure")
