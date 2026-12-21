@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1
+
+- The `attribution` rule also finds the trailers `Assisted-By`, `Generated-By` and `AI-Assisted`, an indented trailer, a line such as `Made with Claude` or `Written using Claude Code`, and the address `noreply@anthropic.com`. `Signed-off-by` stays allowed.
+
 ## 0.8.0
 
 - `PR.search(author:, created:)` lists the pull requests an author created on one UTC day, oldest first, as `PR::Found` items.
