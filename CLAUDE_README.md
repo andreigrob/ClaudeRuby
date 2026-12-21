@@ -332,24 +332,6 @@ print usage.line # 5h 37% · 7d 12%
 - `to_h` and the saved file hold `used_percentage` and `resets_at` (Unix seconds) for each window; the file also holds `written_at`.
 - The rate limits are percentages: the `rate_limits` object holds no token counts.
 
-## Mutant
-
-`ClaudeRuby::Mutant` proves that a check fails without the code it tests. `Mutant.run(changes) { ... }` applies every `Mutant::Change` (`path`, `from`, `to`) in one all-or-nothing edit, where each `from` must occur exactly once, runs the block, and gives every file its original bytes back, also when the block raises. It returns the block's value.
-
-```sh
-script=$(claude_rb script demo/prove-checks <<'RUBY'
-require "claude_rb"
-
-change = ClaudeRuby::Mutant::Change.new(path: ARGV[0], from: "old text", to: "mutant")
-during = ClaudeRuby::Mutant.run([change]) { ClaudeRuby::Text.read(ARGV[0]) } # a test run goes here
-print during, ClaudeRuby::Text.read(ARGV[0]) # mutant, then old text again
-RUBY
-)
-ruby "$script" path/to/file
-```
-
-- **Mutants in one build:** several mutants can share one build when each test exercises exactly one check, because its input passes every other check (a valid start with an end before it; a negative start with a valid end). Name the test that each mutant fails. When two checks can fail the same test, give each mutant its own build.
-
 ## Dotnet
 
 `ClaudeRuby::Dotnet` is the one boundary around the `dotnet` CLI. `build(project, log:)` builds in Release; `test(project, filter:, trx:, log:)` runs the built tests (`--no-build`) that match the filter, with a trx logger. Both save the whole output as LF text in `log`, and return a `Dotnet::Result` (`status`, `summary`, `log`, `success?`): a failed build or test is a result, not an exception. `command:` replaces `["dotnet"]`, for a stand-in in tests.
@@ -370,9 +352,27 @@ ruby "$script" test/App.Tests/App.Tests.csproj "FullyQualifiedName~Parsing"
 - **Reuse built tools:** when a tool the project builds (a formatter, a CLI) is not built in the current worktree, run the main clone's build of it rather than building it again, and name the build used. Build it in the worktree only when the change touches the tool itself.
 - **Syntax from the pinned compiler:** copy language syntax only from source that the project's pinned compiler builds (its own source tree), never from test inputs, samples or strings that a newer in-tree compiler compiles. Syntax that only the newer compiler accepts fails the pinned build.
 
+## Mutant
+
+`ClaudeRuby::Mutant` proves that a check fails without the code it tests. `Mutant.run(changes) { ... }` applies every `Mutant::Change` (`path`, `from`, `to`) in one all-or-nothing edit, where each `from` must occur exactly once, runs the block, and gives every file its original bytes back, also when the block raises. It returns the block's value.
+
+```sh
+script=$(claude_rb script demo/prove-checks <<'RUBY'
+require "claude_rb"
+
+change = ClaudeRuby::Mutant::Change.new(path: ARGV[0], from: "old text", to: "mutant")
+during = ClaudeRuby::Mutant.run([change]) { ClaudeRuby::Text.read(ARGV[0]) } # a test run goes here
+print during, ClaudeRuby::Text.read(ARGV[0]) # mutant, then old text again
+RUBY
+)
+ruby "$script" path/to/file
+```
+
+- **Mutants in one build:** several mutants can share one build when each test exercises exactly one check, because its input passes every other check (a valid start with an end before it; a negative start with a valid end). Name the test that each mutant fails. When two checks can fail the same test, give each mutant its own build.
+
 ## Architecture
 
-The parts are independent of each other, except that `Uml`, `Mutant` and `Dotnet` go through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit` and `Scripts`.
+The parts are independent of each other, except that `Uml`, `Dotnet` and `Mutant` go through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit` and `Scripts`.
 
 `Text`: scripts call `Text`, which yields a `Buffer` to the edit block.
 
@@ -428,7 +428,7 @@ classDiagram
 ```mermaid
 classDiagram
   %% layer Program: Cli
-  %% layer Library: Text, Commit, Command, Diff, Scripts, Usage, Mutant, Dotnet
+  %% layer Library: Text, Commit, Command, Diff, Scripts, Usage, Dotnet, Mutant
   %% layer Base: Lf
   class Cli {
     +COMMANDS Hash
@@ -461,16 +461,16 @@ classDiagram
   Command ..> Lf : returns LF
   Diff *-- Change : lists
   Usage ..> Text : writes the file
-  class Mutant {
-    +run(changes)$ Object
-  }
   class Dotnet {
     +build(project, log, command)$ Result
     +test(project, filter, trx, log, command)$ Result
   }
-  Mutant ..> Text : edits all or nothing
+  class Mutant {
+    +run(changes)$ Object
+  }
   Dotnet ..> Text : writes the log
   Dotnet ..> Lf : reads LF
+  Mutant ..> Text : edits all or nothing
 ```
 
 `Uml`: the `ClaudeRuby::Uml` facade renders through the `Mmdc` boundary, which tests replace with a fake renderer, and reviews through `Diagram` and `Review`.

@@ -2,9 +2,9 @@
 
 ## 0.8.0
 
-- `Mutant.run(changes) { ... }` applies `Mutant::Change` items (`path`, `from`, `to`) in one all-or-nothing edit for the length of a block, and restores every file's original bytes afterwards, also when the block raises.
-- `Dotnet.build(project, log:)` and `Dotnet.test(project, filter:, trx:, log:)` run Release builds and filtered test runs, save the whole output as LF text, and return a `Dotnet::Result` (`status`, `summary`, `log`, `success?`).
 - `PR.search(author:, created:)` lists the pull requests an author created on one UTC day, oldest first, as `PR::Found` items.
+- `Dotnet.build(project, log:)` and `Dotnet.test(project, filter:, trx:, log:)` run Release builds and filtered test runs, save the whole output as LF text, and return a `Dotnet::Result` (`status`, `summary`, `log`, `success?`).
+- `Mutant.run(changes) { ... }` applies `Mutant::Change` items (`path`, `from`, `to`) in one all-or-nothing edit for the length of a block, and restores every file's original bytes afterwards, also when the block raises.
 
 ## 0.7.1
 
