@@ -1,12 +1,9 @@
 require "minitest/autorun"
 require "claude_rb"
 
-# Every method in lib/ has a signature, and the guide's signatures are the ones in lib/.
+# Every method in lib/ has a signature, and the API reference in both READMEs is generated from them.
 class TypesTest < Minitest::Test
   ROOT = File.expand_path("..", __dir__) #: String
-  GUIDE = ClaudeRuby::Text.read(File.join(ROOT, "CLAUDE_README.md")) #: String
-  SIGNATURES = GUIDE[/^## Types\n.*?^```rbs\n(.*?)^```\n/m, 1].to_s #: String
-  SIGNATURE = /^(\w+)\.(\S+): (.*)$/ #: Regexp
   DEF = /^\s*def (self\.)?([\w!?]+)/ #: Regexp
   TYPE_LINE = /^\s*(#: |# @rbs )/ #: Regexp
 
@@ -25,15 +22,11 @@ class TypesTest < Minitest::Test
                  "every def in lib/ has a #: signature on the line above it"
   end
 
-  def test_the_guide_lists_signatures
-    refute_empty SIGNATURES.scan(SIGNATURE), "the Types section of the guide lists signatures in an rbs block"
-  end
-
-  def test_each_guide_signature_is_the_one_in_lib
-    SIGNATURES.scan(SIGNATURE).each do |owner, name, type|
-      source = ClaudeRuby::Text.read(File.join(ROOT, "lib", "claude_rb", "#{owner.downcase}.rb"))
-      above_method = /^ *#: #{Regexp.escape(type)}\n *def self\.#{Regexp.escape(name)}[(\s]/
-      assert source.match?(above_method), "the guide's signature of #{owner}.#{name} is the one above its method in lib/"
+  def test_readme_regions_are_current
+    generated = ClaudeRuby::Signatures.markdown(ClaudeRuby::Signatures.scan(ROOT))
+    %w[README.md CLAUDE_README.md].each do |name|
+      region = ClaudeRuby::Text.read(File.join(ROOT, name))[ClaudeRuby::Signatures::REGION]
+      assert region == generated, "the API reference in #{name} matches the signatures in lib/; run rake docs"
     end
   end
 end

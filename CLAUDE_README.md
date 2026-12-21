@@ -387,7 +387,191 @@ Every method, attribute and constant in `lib/` carries its RBS type in a comment
 bundle exec rake typecheck
 ```
 
-The signatures of the entry points; `test/types_test.rb` finds each one in `lib/`, on the line above its method:
+- `_Check` is any object with `call(Hash[String, String]) -> boolish`: it gets `{path => copy}` and returns true when the copies are correct.
+- `_Renderer` is any object with `render(String) -> void`, such as the fake renderer of the tests.
+- Inline RBS does not read `class << self`, `Data.define` attributes or visibility, so module functions are written `def self.name`, and private helpers appear in the signatures as public.
+
+The public methods, generated from these signatures by `rake docs`; `test/types_test.rb` fails when the text is not current:
+
+```sh
+bundle exec rake docs
+```
+
+<!-- signatures:begin -->
+### Buffer
+
+```rbs
+Buffer#replace: (String | Regexp anchor, ?String? replacement, ?count: Integer) ?{ (MatchData) -> _ToS } -> String
+Buffer#replace_line: (String line, String replacement, ?count: Integer) -> String
+Buffer#insert_before_line: (String line, String addition, ?count: Integer) -> String
+Buffer#insert_after_line: (String line, String addition, ?count: Integer) -> String
+Buffer#insert_after: (String | Regexp anchor, String addition, ?count: Integer) -> String
+Buffer#insert_before: (String | Regexp anchor, String addition, ?count: Integer) -> String
+Buffer#delete: (String | Regexp anchor, ?count: Integer) -> String
+```
+
+- `Buffer#replace`: Replaces each match of anchor (String or Regexp) with replacement, used literally, or with the block's result; the block gets the MatchData.
+- `Buffer#replace_line`: Replaces each whole line whose text, without leading and trailing blanks, equals line.
+- `Buffer#insert_before_line`: Inserts addition as whole lines before each line that matches as in replace_line, with that line's indentation.
+- `Buffer#insert_after_line`: Inserts addition as whole lines after each line that matches as in replace_line, with that line's indentation.
+
+### Cli
+
+```rbs
+Cli.run: (Array[String] argv, ?err: _Output) -> Integer
+```
+
+- `Cli.run`: Runs one subcommand and returns its exit status; a wrong call prints the usage and returns 2, and a refused one prints its reason on one line and returns 1.
+
+### Command
+
+```rbs
+Command.capture: (*String command, ?chdir: String) -> String
+```
+
+- `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF.
+
+### Commit
+
+```rbs
+Commit.rules_from: (String path) -> Array[Symbol]
+Commit#subject: () -> String
+Commit#findings: (?Array[Symbol] rules) -> Array[Words::Finding]
+```
+
+- `Commit.rules_from`: The rules named under `commit: rules:` in a `.claude_rb.yml` file, or DEFAULT_RULES without one.
+- `Commit#findings`: The findings of the rules, as Words::Finding.
+
+### Diff
+
+```rbs
+Diff.lines: (String before, String after) -> Array[Change]
+```
+
+- `Diff.lines`: The changes that turn before into after, in order; empty when the texts are equal byte for byte.
+
+### Diff::Change
+
+```rbs
+Diff::Change#to_s: () -> String
+```
+
+### Dotnet
+
+```rbs
+Dotnet.build: (String project, log: String, ?command: Array[String]) -> Result
+Dotnet.test: (String project, filter: String, trx: String, log: String, ?command: Array[String]) -> Result
+```
+
+- `Dotnet.build`: Builds the project in Release and saves the log; a failed build is a Result, not an exception.
+- `Dotnet.test`: Runs the built tests of the project that match the filter, with a trx logger, and saves the log.
+
+### Dotnet::Result
+
+```rbs
+Dotnet::Result#success?: () -> bool
+```
+
+### Draft
+
+```rbs
+Draft.read: (String path, ?rules: Array[Symbol]) -> Draft
+Draft#findings: () -> Array[Words::Finding]
+Draft#clean!: () -> self
+Draft#fill: (String placeholder, String value, ?count: Integer) -> Draft
+Draft#stored_as?: (String? posted) -> bool
+```
+
+- `Draft#clean!`: Returns self when the draft has no finding; raises Error with every finding otherwise.
+- `Draft#fill`: A new draft with each placeholder replaced by value, used literally.
+- `Draft#stored_as?`: Whether GitHub stored this draft: the same bytes, apart from one trailing "\n" (chomp would also hide a CR).
+
+### Draft::Post
+
+```rbs
+Draft::Post.read: (String path, ?rules: Array[Symbol]) -> Post
+```
+
+- `Draft::Post.read`: Reads a file whose first line is the title (a leading "# " or "Title: " is dropped) and whose next non-blank line starts the body.
+
+### Gh
+
+```rbs
+Gh#run: (*String args, ?input: String?) -> String
+Gh#json: (*String args, ?input: String?) -> untyped
+```
+
+- `Gh#run`: Runs gh and returns its standard output; `input` goes to its standard input with LF newlines (Open3 writes it in binary mode, so Windows adds no CR).
+
+### Issue
+
+```rbs
+Issue.file: (String repo, Draft::Post post, ?labels: Array[String], ?gh: Gh) -> Filed
+Issue.comment: (String repo, Integer number, Draft draft, ?gh: Gh) -> Comment
+```
+
+- `Issue.file`: Creates the issue, reads its body back, then adds each label.
+- `Issue.comment`: Posts a clean draft as a comment on an issue or pull request, then reads the stored body from the reply.
+
+### Lf
+
+```rbs
+Lf.lf: (_ToS) -> String
+```
+
+### Mutant
+
+```rbs
+Mutant.run: [T] (Array[Change] changes) { () -> T } -> T
+```
+
+- `Mutant.run`: Applies every change in one all-or-nothing edit, yields, and returns the block's value.
+
+### PR
+
+```rbs
+PR.open: (String repo, base: String, head: String, post: Draft::Post, ?gh: Gh) -> PR
+PR.search: (author: String, created: Date, ?gh: Gh) -> Array[Found]
+PR#body: () -> String
+PR#preview: (Draft draft) -> Preview
+PR#update: (Draft draft) -> String
+PR#threads: () -> Array[Thread]
+PR#reply: (Thread thread, Draft draft) -> String
+PR#resolve: (Thread thread) -> String
+```
+
+- `PR.open`: Opens a pull request from head into base with a clean post, reads the body back, and returns the PR.
+- `PR.search`: The pull requests that `author` created on the UTC day `created` (a Date), oldest first.
+- `PR#preview`: The full new text, and the lines it removes from and adds to the live body.
+- `PR#update`: Sends a clean draft as the body, reads the body back, and raises Gh::Error if it differs.
+
+### Path
+
+```rbs
+Path.from: (_ToS) -> String
+```
+
+### Scripts
+
+```rbs
+Scripts.save: (String target, String text, ?root: String, ?time: Time) -> String
+```
+
+- `Scripts.save`: Writes text to a new script of the project and returns its path.
+
+### Signatures
+
+```rbs
+Signatures.scan: (String root) -> Array[Entry]
+Signatures.markdown: (Array[Entry] entries) -> String
+Signatures.fill: (String text, String generated) -> String
+```
+
+- `Signatures.scan`: The public methods of every file under root/lib, sorted by owner, then in source order.
+- `Signatures.markdown`: Markdown with one heading, an rbs block and a summary list per owner.
+- `Signatures.fill`: The text with the region between BEGIN_MARK and END_MARK replaced by the generated Markdown.
+
+### Text
 
 ```rbs
 Text.read: (String path) -> String
@@ -398,21 +582,142 @@ Text.write: (String path, String text) -> void
 Text.lf!: (*String | Array[String] paths) -> void
 Text.stdin: (?IO | StringIO input) -> String
 Text.lines: (String path, Range[Integer] range) -> String
-Command.capture: (*String command, ?chdir: String) -> String
-Diff.lines: (String before, String after) -> Array[Change]
-Draft.read: (String path, ?rules: Array[Symbol]) -> Draft
-Usage.from_status: (String json_text) -> Usage
-Usage.from_paste: (String text, ?now: Time) -> Usage
-Dotnet.build: (String project, log: String, ?command: Array[String]) -> Result
-Dotnet.test: (String project, filter: String, trx: String, log: String, ?command: Array[String]) -> Result
-Mutant.run: [T] (Array[Change] changes) { () -> T } -> T
-Uml.run: (Array[String] paths, ?renderer: _Renderer) -> Integer
-Uml.check: (Array[String] paths, ?renderer: _Renderer) -> Integer
 ```
 
-- `_Check` is any object with `call(Hash[String, String]) -> boolish`: it gets `{path => copy}` and returns true when the copies are correct.
-- `_Renderer` is any object with `render(String) -> void`, such as the fake renderer of the tests.
-- Inline RBS does not read `class << self`, `Data.define` attributes or visibility, so module functions are written `def self.name`, and private helpers appear in the signatures as public.
+- `Text.edit`: Yields a Buffer for one file; see edit_all.
+- `Text.edit_all`: Yields {path => Buffer} for a group of files.
+- `Text.stdin`: The text sent to standard input, read as bytes, in UTF-8, with CRLF turned into LF, so a heredoc can carry text into a script without a temporary file.
+- `Text.lines`: Lines `range` of the file, counted from 1, with their newlines; an endless range reads to the end.
+
+### Transaction
+
+```rbs
+Transaction#commit: () -> void
+```
+
+- `Transaction#commit`: Writes the copies, checks them, then moves every copy into place, or restores every original.
+
+### Uml
+
+```rbs
+Uml.blocks: (String text) -> Array[String]
+Uml.diagrams: (String path) -> Array[String]
+Uml.run: (Array[String] paths, ?renderer: _Renderer) -> Integer
+Uml.check: (Array[String] paths, ?renderer: _Renderer) -> Integer
+Uml.review: (String source) -> Array[String]
+```
+
+- `Uml.blocks`: The diagram bodies of the ```mermaid fences in Markdown text.
+- `Uml.diagrams`: A .mmd file is one diagram; any other file holds diagrams in ```mermaid fences.
+- `Uml.run`: Renders every diagram of every path, and returns how many were checked.
+- `Uml.check`: Renders every diagram, then reviews every class diagram.
+- `Uml.review`: The findings of one diagram: labels that render as links, for every diagram, and the design review, for class diagrams.
+
+### Uml::Diagram
+
+```rbs
+Uml::Diagram.class_diagram?: (String source) -> bool
+Uml::Diagram.parse: (String source) -> Diagram
+Uml::Diagram#allowed?: (Symbol rule, ?String? type) -> bool
+Uml::Diagram#read: (String source) -> void
+```
+
+- `Uml::Diagram#read`: O(n) in the number of lines.
+
+### Uml::Labels
+
+```rbs
+Uml::Labels.findings: (String source) -> Array[String]
+```
+
+- `Uml::Labels.findings`: One finding per line whose Markdown text has a link; an empty target, as in `List[T]()`, renders as text.
+
+### Uml::Mmdc
+
+```rbs
+Uml::Mmdc.render: (String source) -> void
+Uml::Mmdc.command: (?String search_path) -> String?
+Uml::Mmdc.command!: () -> String
+Uml::Mmdc.arguments: (String input, String output, ?String? config) -> Array[String]
+Uml::Mmdc.error_text: (String output) -> String
+```
+
+- `Uml::Mmdc.command`: The first Mermaid CLI on the search path, or nil.
+- `Uml::Mmdc.arguments`: The mmdc arguments; a puppeteer config file (for example one that turns off the Chrome sandbox) is passed with -p.
+
+### Uml::Review
+
+```rbs
+Uml::Review.findings: (Diagram diagram) -> Array[String]
+Uml::Review.cycle_findings: (Diagram diagram) -> Array[String]
+Uml::Review.layer_findings: (Diagram diagram) -> Array[String]
+Uml::Review.layer_ranks: (Array[Diagram::Layer] layers) -> [Hash[String, Integer], Array[String]]
+Uml::Review.member_findings: (Diagram diagram) -> Array[String]
+Uml::Review.dependency_findings: (Diagram diagram) -> Array[String]
+Uml::Review.duplicate_findings: (Diagram diagram) -> Array[String]
+```
+
+- `Uml::Review.findings`: O(V + E) time and space.
+- `Uml::Review.layer_findings`: A type depends only on types of its own layer or of a lower one; types in no layer are not checked.
+- `Uml::Review.layer_ranks`: Returns the rank of each layered type (0 is the top layer), and a finding for each type in two layers.
+- `Uml::Review.dependency_findings`: Inheritance and interface realization are not counted: a type may extend and implement freely.
+- `Uml::Review.duplicate_findings`: A method signature declared by types of two or more inheritance families.
+
+### Uml::Review::Families
+
+```rbs
+Uml::Review::Families#root: (String type) -> String
+```
+
+- `Uml::Review::Families#root`: A root is a type with no parent entry.
+
+### Uml::Review::StronglyConnected
+
+```rbs
+Uml::Review::StronglyConnected.components: (Array[String] nodes, Hash[String, Array[String]] graph) -> Array[Array[String]]
+Uml::Review::StronglyConnected.visit: (String node, Hash[String, Array[String]] graph, Hash[Symbol, untyped] state) -> void
+Uml::Review::StronglyConnected.close_component: (String root, Hash[Symbol, untyped] state) -> void
+```
+
+### Usage
+
+```rbs
+Usage.from_status: (String json_text) -> Usage
+Usage.from_paste: (String text, ?now: Time) -> Usage
+Usage#to_h: () -> Hash[String, Hash[String, untyped]?]
+Usage#line: () -> String
+Usage#known?: () -> bool
+Usage#save: (String path, ?time: Time) -> void
+```
+
+- `Usage.from_status`: Reads the status line JSON; an absent window, an absent rate_limits object or empty input gives nil windows.
+- `Usage.from_paste`: Reads the text that /usage prints, also inside a longer prompt; a block it does not hold gives a nil window.
+- `Usage#line`: One status line, such as "5h 37% · 7d 12%"; an unknown share shows as "?".
+- `Usage#known?`: True when at least one window is known.
+- `Usage#save`: Writes the windows and the time of writing as JSON, in LF.
+
+### Watch
+
+```rbs
+Watch#wait: (*Symbol events, timeout: Integer | String) -> Event?
+```
+
+- `Watch#wait`: Waits for the first of the named events and returns it, or nil when the timeout (seconds, or "30m", "24h") ends the wait.
+
+### Words
+
+```rbs
+Words.findings: (String text, ?rules: Array[Symbol]) -> Array[Finding]
+```
+
+- `Words.findings`: The findings of the named rules, in line order.
+
+### Words::Finding
+
+```rbs
+Words::Finding#to_s: () -> String
+```
+<!-- signatures:end -->
 
 ## Architecture
 
@@ -472,7 +777,7 @@ classDiagram
 ```mermaid
 classDiagram
   %% layer Program: Cli
-  %% layer Library: Text, Commit, Command, Diff, Scripts, Usage, Dotnet, Mutant
+  %% layer Library: Text, Commit, Command, Diff, Scripts, Usage, Dotnet, Mutant, Signatures
   %% layer Base: Lf
   class Cli {
     +COMMANDS Hash
@@ -516,6 +821,12 @@ classDiagram
   Dotnet ..> Text : writes the log
   Dotnet ..> Lf : reads LF
   Mutant ..> Text : edits all or nothing
+  class Signatures {
+    +scan(root)$ Array
+    +markdown(entries)$ String
+    +fill(text, generated)$ String
+  }
+  Signatures ..> Text : reads lib files
 ```
 
 `Uml`: the `ClaudeRuby::Uml` facade renders through the `Mmdc` boundary, which tests replace with a fake renderer, and reviews through `Diagram` and `Review`.

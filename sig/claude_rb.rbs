@@ -165,4 +165,15 @@ end
                   | (rule: Symbol, line: Integer, excerpt: String) -> instance
     end
   end
+
+  module Signatures
+    class Entry < Data
+      attr_reader owner: String
+      attr_reader name: String
+      attr_reader type: String
+      attr_reader summary: String
+      def self.new: (String owner, String name, String type, String summary) -> instance
+                  | (owner: String, name: String, type: String, summary: String) -> instance
+    end
+  end
 end
