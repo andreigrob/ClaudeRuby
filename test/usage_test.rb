@@ -27,6 +27,16 @@ class UsageTest < Minitest::Test
     assert_equal "5h ?% · 7d 83%", usage.line, "an absent window must show as unknown, not end the line"
   end
 
+  def test_save_without_any_window_keeps_the_existing_file
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "usage.json")
+      ClaudeRuby::Usage.from_status(FULL).save(path)
+      before = File.binread(path)
+      ClaudeRuby::Usage.from_status("").save(path)
+      assert_equal before, File.binread(path), "a save with no known window must not erase the saved shares"
+    end
+  end
+
   def test_save_writes_the_windows_and_the_time_in_lf
     Dir.mktmpdir do |dir|
       path = File.join(dir, "usage.json")

@@ -325,6 +325,7 @@ print usage.line # 5h 37% · 7d 12%
 ```
 
 - `from_status(json_text)` gives a nil window when the input, its `rate_limits` object or the window is absent; `line` shows such a share as `?`.
+- `save` writes nothing when no window is known (`known?` is false), so the file keeps the shares saved last.
 - `to_h` and the saved file hold `used_percentage` and `resets_at` (Unix seconds) for each window; the file also holds `written_at`.
 - The rate limits are percentages: the `rate_limits` object holds no token counts.
 

@@ -34,8 +34,14 @@ module ClaudeRuby
       WINDOWS.map { |name, label| "#{label} #{windows[name]&.used_percentage&.round || "?"}%" }.join(" · ")
     end
 
-    # Writes the windows and the time of writing as JSON, in LF.
+    # True when at least one window is known.
+    def known? = windows.values.any?
+
+    # Writes the windows and the time of writing as JSON, in LF. Without a known window, such as from a run
+    # outside Claude Code, it writes nothing, so the shares saved last stay in the file.
     def save(path, time: Time.now)
+      return unless known?
+
       Text.write(path, JSON.pretty_generate(to_h.merge("written_at" => time.iso8601)) + "\n")
     end
   end
