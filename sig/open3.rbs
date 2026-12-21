@@ -1,0 +1,5 @@
+# The keyword arguments of Open3 that lib/ passes and the bundled signature of open3 leaves out.
+module Open3
+  def self.capture3: (*String command, ?chdir: String, ?binmode: bool, ?stdin_data: String) -> [String, String, Process::Status]
+                   | ...
+end

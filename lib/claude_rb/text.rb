@@ -8,91 +8,99 @@ require_relative "transaction"
 module ClaudeRuby
   # Reads and writes UTF-8 text files byte for byte, writing LF newlines only.
   class Text
-    class << self
-      def read(path)
-        path = Path.from(path)
-        text = File.binread(path).force_encoding(Encoding::UTF_8)
-        raise EditError, "#{path}: not valid UTF-8; edit it with a tool that knows its encoding." unless text.valid_encoding?
+    #: (String path) -> String
+    def self.read(path)
+      path = Path.from(path)
+      text = File.binread(path).force_encoding(Encoding::UTF_8)
+      raise EditError, "#{path}: not valid UTF-8; edit it with a tool that knows its encoding." unless text.valid_encoding?
 
-        text
-      end
-
-      # Yields a Buffer for one file; see edit_all.
-      def edit(path, check: nil)
-        edit_all(path, check:) { |files| yield files.fetch(path) }
-      end
-
-      # Yields {path => Buffer} for a group of files. After the block, each changed text is written to a
-      # copy, check gets {path => copy}, and only when every copy passes do the copies replace the
-      # originals. A failed change, a failed check or a failed rename leaves every file as it was.
-      # O(n) time in the total size of the files.
-      def edit_all(*paths, check: nil)
-        paths = paths.flatten
-        twice = paths.map { |path| Path.from(path) }.tally.select { |_, count| count > 1 }.keys
-        raise ArgumentError, "Give each path once: #{twice.join(', ')}." unless twice.empty?
-
-        files = paths.to_h { |path| [path, buffer_for(Path.from(path))] }
-        originals = files.transform_values(&:text)
-        yield files
-        changed = files.reject { |path, buffer| buffer.text == originals[path] }
-        return if changed.empty?
-
-        Transaction.new(changed.to_h { |path, buffer| [Path.from(path), buffer.text] }, check:).commit
-      end
-
-      def create(path, text)
-        path = Path.from(path)
-        raise EditError, "#{path}: already exists; use Text.edit or Text.write." if File.exist?(path)
-
-        write(path, text)
-      end
-
-      def write(path, text)
-        path = Path.from(path)
-        Transaction.new({ path => text }).commit
-      end
-
-      def lf!(*paths)
-        with_cr = paths.flatten.select { |path| read(path).include?("\r") }
-        raise EditError, "These files contain CR: #{with_cr.join(', ')}" unless with_cr.empty?
-      end
-
-      # The text sent to standard input, read as bytes, in UTF-8, with CRLF turned into LF, so a heredoc can
-      # carry text into a script without a temporary file. O(n) in the input's size.
-      def stdin(input = $stdin)
-        input.binmode
-        text = input.read.force_encoding(Encoding::UTF_8)
-        raise EditError, "standard input: not valid UTF-8; send UTF-8 text." unless text.valid_encoding?
-
-        Lf.lf(text)
-      end
-
-      # Lines `range` of the file, counted from 1, with their newlines; an endless range reads to the end.
-      # O(n) in the file's size.
-      def lines(path, range)
-        all = read(path).lines
-        last = range.end || all.size
-        unless range.begin.between?(1, all.size) && last.between?(range.begin, all.size)
-          raise ArgumentError, "#{Path.from(path)}: lines #{range} are outside 1..#{all.size}."
-        end
-
-        all[(range.begin - 1)..(last - 1)].join
-      end
-
-      private
-
-      def buffer_for(path)
-        text = read(path)
-        require_lf(path, text)
-        Buffer.new(path, text)
-      end
-
-      def require_lf(path, text)
-        return unless text.include?("\r")
-
-        raise EditError, "#{path}: contains CR. Check `git ls-files --eol` first: " \
-                         "writing CRLF and converting committed line endings are both forbidden."
-      end
+      text
     end
+
+    # Yields a Buffer for one file; see edit_all.
+    #: (String path, ?check: _Check?) { (Buffer) -> void } -> void
+    def self.edit(path, check: nil)
+      edit_all(path, check:) { |files| yield files.fetch(path) }
+    end
+
+    # Yields {path => Buffer} for a group of files. After the block, each changed text is written to a
+    # copy, check gets {path => copy}, and only when every copy passes do the copies replace the
+    # originals. A failed change, a failed check or a failed rename leaves every file as it was.
+    # O(n) time in the total size of the files.
+    #: (*String | Array[String] paths, ?check: _Check?) { (Hash[String, Buffer]) -> void } -> void
+    def self.edit_all(*paths, check: nil)
+      paths = paths.flatten
+      twice = paths.map { |path| Path.from(path) }.tally.select { |_, count| count > 1 }.keys
+      raise ArgumentError, "Give each path once: #{twice.join(', ')}." unless twice.empty?
+
+      files = paths.to_h { |path| [path, buffer_for(Path.from(path))] }
+      originals = files.transform_values(&:text)
+      yield files
+      changed = files.reject { |path, buffer| buffer.text == originals[path] }
+      return if changed.empty?
+
+      Transaction.new(changed.to_h { |path, buffer| [Path.from(path), buffer.text] }, check:).commit
+    end
+
+    #: (String path, String text) -> void
+    def self.create(path, text)
+      path = Path.from(path)
+      raise EditError, "#{path}: already exists; use Text.edit or Text.write." if File.exist?(path)
+
+      write(path, text)
+    end
+
+    #: (String path, String text) -> void
+    def self.write(path, text)
+      path = Path.from(path)
+      Transaction.new({ path => text }).commit
+    end
+
+    #: (*String | Array[String] paths) -> void
+    def self.lf!(*paths)
+      with_cr = paths.flatten.select { |path| read(path).include?("\r") }
+      raise EditError, "These files contain CR: #{with_cr.join(', ')}" unless with_cr.empty?
+    end
+
+    # The text sent to standard input, read as bytes, in UTF-8, with CRLF turned into LF, so a heredoc can
+    # carry text into a script without a temporary file. O(n) in the input's size.
+    #: (?IO | StringIO input) -> String
+    def self.stdin(input = $stdin)
+      input.binmode
+      text = input.read.to_s.force_encoding(Encoding::UTF_8)
+      raise EditError, "standard input: not valid UTF-8; send UTF-8 text." unless text.valid_encoding?
+
+      Lf.lf(text)
+    end
+
+    # Lines `range` of the file, counted from 1, with their newlines; an endless range reads to the end.
+    # O(n) in the file's size.
+    #: (String path, Range[Integer] range) -> String
+    def self.lines(path, range)
+      all = read(path).lines
+      last = range.end || all.size
+      unless range.begin.between?(1, all.size) && last.between?(range.begin, all.size)
+        raise ArgumentError, "#{Path.from(path)}: lines #{range} are outside 1..#{all.size}."
+      end
+
+      all.drop(range.begin - 1).first(last - range.begin + 1).join
+    end
+
+    #: (String path) -> Buffer
+    def self.buffer_for(path)
+      text = read(path)
+      require_lf(path, text)
+      Buffer.new(path, text)
+    end
+
+    #: (String path, String text) -> void
+    def self.require_lf(path, text)
+      return unless text.include?("\r")
+
+      raise EditError, "#{path}: contains CR. Check `git ls-files --eol` first: " \
+                       "writing CRLF and converting committed line endings are both forbidden."
+    end
+
+    private_class_method :buffer_for, :require_lf
   end
 end

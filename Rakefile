@@ -12,4 +12,9 @@ task :build do
   sh "gem", "build", "claude_rb.gemspec", "--output", "pkg/claude_rb-#{ClaudeRuby::VERSION}.gem"
 end
 
-task default: :test
+desc "Check lib/ against its inline RBS types with Steep"
+task :typecheck do
+  sh "steep", "check"
+end
+
+task default: %i[test typecheck]

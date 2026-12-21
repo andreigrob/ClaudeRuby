@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0
+
+- Every method, attribute and constant in `lib/` has its RBS type in an inline comment (`#: (String path) -> String`), and `sig/claude_rb.rbs` declares the `Data` classes and the interfaces `_Check`, `_Renamer`, `_Renderer` and `_Output`. The gem ships `sig/`.
+- `rake typecheck` runs Steep over `lib/`, CI runs it on every push, and `rake` runs the tests and the type check.
+- `Dotnet::Result#success?` compares the exit status with `== 0` instead of `.zero?`, so a result without a status (`nil`) is unsuccessful instead of raising `NoMethodError`.
+- `Text`'s methods are declared with `def self.` instead of `class << self`, which inline RBS does not read; the behavior is unchanged.
+
 ## 0.9.0
 
 - `Usage.from_paste(text, now:)` reads the shares and resets that `/usage` prints, also inside a longer prompt, so a prompt hook can save them; a text without them gives nil windows.

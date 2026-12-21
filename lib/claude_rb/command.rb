@@ -10,6 +10,7 @@ module ClaudeRuby
     class Error < StandardError; end
 
     # The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF.
+    #: (*String command, ?chdir: String) -> String
     def self.capture(*command, chdir: Dir.pwd)
       output, error, status = Open3.capture3(*command, chdir:, binmode: true)
       unless status.success?

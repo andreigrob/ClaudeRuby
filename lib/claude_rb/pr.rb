@@ -5,11 +5,14 @@ require_relative "draft"
 module ClaudeRuby
   # A pull request: its body and its review threads. Nothing is sent before `update`, `reply` or `resolve`.
   class PR
+    # @rbs skip
     Thread = Data.define(:id, :path, :line, :body, :resolved)
+    # @rbs skip
     Preview = Data.define(:text, :removed, :added)
+    # @rbs skip
     Found = Data.define(:repo, :number, :title, :state, :url)
 
-    THREADS = <<~GRAPHQL
+    THREADS = <<~GRAPHQL #: String
       query($owner: String!, $name: String!, $number: Int!) {
         repository(owner: $owner, name: $name) {
           pullRequest(number: $number) {
@@ -20,13 +23,15 @@ module ClaudeRuby
         }
       }
     GRAPHQL
-    REPLY = "mutation($id: ID!, $body: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { id } } }"
-    RESOLVE = "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
+    REPLY = "mutation($id: ID!, $body: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $id, body: $body}) { comment { id } } }" #: String
+    RESOLVE = "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }" #: String
 
-    attr_reader :repo, :number
+    attr_reader :repo #: String
+    attr_reader :number #: Integer
 
     # Opens a pull request from head into base with a clean post, reads the body back, and returns the PR.
     # Raises Gh::Error when GitHub stored a different body.
+    #: (String repo, base: String, head: String, post: Draft::Post, ?gh: Gh) -> PR
     def self.open(repo, base:, head:, post:, gh: Gh.new)
       Draft.new(post.title, rules: post.body.rules).clean!
       url = gh.run("pr", "create", "--repo", repo, "--base", base, "--head", head, "--title", post.title, "--body-file", "-",
@@ -39,6 +44,7 @@ module ClaudeRuby
 
     # The pull requests that `author` created on the UTC day `created` (a Date), oldest first.
     # GitHub search reads the date in UTC. O(n log n) for n results.
+    #: (author: String, created: Date, ?gh: Gh) -> Array[Found]
     def self.search(author:, created:, gh: Gh.new)
       raise ArgumentError, "created must be a Date, not #{created.class}." unless created.is_a?(Date)
 
@@ -50,21 +56,25 @@ module ClaudeRuby
       end
     end
 
+    #: (String repo, Integer number, ?gh: Gh) -> void
     def initialize(repo, number, gh: Gh.new)
       @repo = repo
       @number = number
       @gh = gh
     end
 
+    #: () -> String
     def body = @gh.json("api", path).fetch("body").to_s
 
     # The full new text, and the lines it removes from and adds to the live body. O(n) time in lines.
+    #: (Draft draft) -> Preview
     def preview(draft)
       old, new = body.lines(chomp: true), draft.text.lines(chomp: true)
       Preview.new(draft.text, old - new, new - old)
     end
 
     # Sends a clean draft as the body, reads the body back, and raises Gh::Error if it differs.
+    #: (Draft draft) -> String
     def update(draft)
       @gh.run("api", path, "-X", "PATCH", "-F", "body=@-", input: draft.clean!.text)
       sent = body
@@ -73,6 +83,7 @@ module ClaudeRuby
       sent
     end
 
+    #: () -> Array[Thread]
     def threads
       data = @gh.json("api", "graphql", "-f", "query=#{THREADS}", "-f", "owner=#{owner}", "-f", "name=#{name}", "-F", "number=#{@number}")
       data.dig("data", "repository", "pullRequest", "reviewThreads", "nodes").map do |node|
@@ -80,18 +91,23 @@ module ClaudeRuby
       end
     end
 
+    #: (Thread thread, Draft draft) -> String
     def reply(thread, draft)
       @gh.run("api", "graphql", "-f", "query=#{REPLY}", "-f", "id=#{thread.id}", "-f", "body=#{draft.clean!.text}")
     end
 
+    #: (Thread thread) -> String
     def resolve(thread)
       @gh.run("api", "graphql", "-f", "query=#{RESOLVE}", "-f", "id=#{thread.id}")
     end
 
     private
 
+    #: () -> String
     def path = "repos/#{@repo}/pulls/#{@number}"
+    #: () -> String?
     def owner = @repo.split("/").first
+    #: () -> String?
     def name = @repo.split("/").last
   end
 end

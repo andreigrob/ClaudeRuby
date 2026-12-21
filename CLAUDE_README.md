@@ -379,6 +379,41 @@ ruby "$script" path/to/file
 
 - **Mutants in one build:** several mutants can share one build when each test exercises exactly one check, because its input passes every other check (a valid start with an end before it; a negative start with a valid end). Name the test that each mutant fails. When two checks can fail the same test, give each mutant its own build.
 
+## Types
+
+Every method, attribute and constant in `lib/` carries its RBS type in a comment, in the inline RBS syntax of rbs 4: `#: (parameters) -> result` on the line above a `def`, and a trailing `#: Type` on an attribute or a constant. The `Data` classes, whose attributes inline RBS cannot read from `Data.define`, and the small interfaces that callers implement (`_Check`, `_Renamer`, `_Renderer`, `_Output`) are declared in `sig/claude_rb.rbs`. Steep checks the code against these types, and CI runs the check on every push:
+
+```sh
+bundle exec rake typecheck
+```
+
+The signatures of the entry points; `test/types_test.rb` finds each one in `lib/`, on the line above its method:
+
+```rbs
+Text.read: (String path) -> String
+Text.edit: (String path, ?check: _Check?) { (Buffer) -> void } -> void
+Text.edit_all: (*String | Array[String] paths, ?check: _Check?) { (Hash[String, Buffer]) -> void } -> void
+Text.create: (String path, String text) -> void
+Text.write: (String path, String text) -> void
+Text.lf!: (*String | Array[String] paths) -> void
+Text.stdin: (?IO | StringIO input) -> String
+Text.lines: (String path, Range[Integer] range) -> String
+Command.capture: (*String command, ?chdir: String) -> String
+Diff.lines: (String before, String after) -> Array[Change]
+Draft.read: (String path, ?rules: Array[Symbol]) -> Draft
+Usage.from_status: (String json_text) -> Usage
+Usage.from_paste: (String text, ?now: Time) -> Usage
+Dotnet.build: (String project, log: String, ?command: Array[String]) -> Result
+Dotnet.test: (String project, filter: String, trx: String, log: String, ?command: Array[String]) -> Result
+Mutant.run: [T] (Array[Change] changes) { () -> T } -> T
+Uml.run: (Array[String] paths, ?renderer: _Renderer) -> Integer
+Uml.check: (Array[String] paths, ?renderer: _Renderer) -> Integer
+```
+
+- `_Check` is any object with `call(Hash[String, String]) -> boolish`: it gets `{path => copy}` and returns true when the copies are correct.
+- `_Renderer` is any object with `render(String) -> void`, such as the fake renderer of the tests.
+- Inline RBS does not read `class << self`, `Data.define` attributes or visibility, so module functions are written `def self.name`, and private helpers appear in the signatures as public.
+
 ## Architecture
 
 The parts are independent of each other, except that `Uml`, `Dotnet` and `Mutant` go through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit` and `Scripts`.

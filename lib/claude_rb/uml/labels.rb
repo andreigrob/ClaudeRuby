@@ -6,12 +6,13 @@ module ClaudeRuby
     # Writing `[` and `]` as `#91;` and `#93;` keeps the text. The check reads the source, because the
     # Mermaid CLI bundles Mermaid 12.4.1, which does not show the link.
     module Labels
-      MARKDOWN_LINK = /\[[^\]\n]*\]\([^)\n]+\)/
-      STATE_DIAGRAM = /\A\s*stateDiagram/
-      MARKDOWN_STRING = /"`([^`]*)`"/
+      MARKDOWN_LINK = /\[[^\]\n]*\]\([^)\n]+\)/ #: Regexp
+      STATE_DIAGRAM = /\A\s*stateDiagram/ #: Regexp
+      MARKDOWN_STRING = /"`([^`]*)`"/ #: Regexp
 
       # One finding per line whose Markdown text has a link; an empty target, as in `List[T]()`,
       # renders as text. O(n) time in the source length.
+      #: (String source) -> Array[String]
       def self.findings(source)
         state = STATE_DIAGRAM.match?(source)
         source.each_line.with_index(1).filter_map do |line, number|

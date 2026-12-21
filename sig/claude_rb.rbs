@@ -1,0 +1,168 @@
+# The Data classes of lib/. Inline RBS reads classes, methods and constants from the Ruby files, but not the
+# attributes of a Data.define, so each constant that holds one carries `# @rbs skip` and is declared here.
+module ClaudeRuby
+  # An object that prints lines, such as $stderr or a StringIO in a test.
+  interface _Output
+    def puts: (*untyped) -> untyped
+  end
+
+# The check of Text.edit and Text.edit_all: gets {path => copy} and returns true when the copies are correct.
+interface _Check
+  def call: (Hash[String, String] copies) -> boolish
+end
+
+# Moves a file; Transaction takes File.method(:rename), and tests pass one that fails.
+interface _Renamer
+  def call: (String from, String to) -> untyped
+end
+
+# Renders one Mermaid diagram, or raises Uml::RenderError: Uml::Mmdc, or a fake in tests.
+interface _Renderer
+  def render: (String source) -> void
+end
+
+  module Cli
+    class Subcommand < Data
+      attr_reader argument: String
+      attr_reader help: String
+      attr_reader action: ^(String, _Output) -> Integer
+      def self.new: (String argument, String help, ^(String, _Output) -> Integer action) -> instance
+                  | (argument: String, help: String, action: ^(String, _Output) -> Integer) -> instance
+    end
+  end
+
+  class Diff
+    class Change < Data
+      attr_reader sign: String
+      attr_reader line: Integer
+      attr_reader text: String
+      def self.new: (String sign, Integer line, String text) -> instance
+                  | (sign: String, line: Integer, text: String) -> instance
+    end
+  end
+
+  module Dotnet
+    class Result < Data
+      attr_reader status: Integer?
+      attr_reader summary: String
+      attr_reader log: String
+      def self.new: (Integer? status, String summary, String log) -> instance
+                  | (status: Integer?, summary: String, log: String) -> instance
+    end
+  end
+
+  class Draft
+    class Post < Data
+      attr_reader title: String
+      attr_reader body: Draft
+      def self.new: (String title, Draft body) -> instance
+                  | (title: String, body: Draft) -> instance
+      def with: (?title: String, ?body: Draft) -> instance
+    end
+  end
+
+  module Issue
+    class Filed < Data
+      attr_reader number: Integer
+      attr_reader url: String
+      attr_reader missing_labels: Array[String]
+      def self.new: (Integer number, String url, Array[String] missing_labels) -> instance
+                  | (number: Integer, url: String, missing_labels: Array[String]) -> instance
+    end
+
+    class Comment < Data
+      attr_reader id: Integer
+      attr_reader url: String
+      def self.new: (Integer id, String url) -> instance
+                  | (id: Integer, url: String) -> instance
+    end
+  end
+
+  module Mutant
+    class Change < Data
+      attr_reader path: String
+      attr_reader from: String
+      attr_reader to: String
+      def self.new: (String path, String from, String to) -> instance
+                  | (path: String, from: String, to: String) -> instance
+    end
+  end
+
+  class PR
+    class Thread < Data
+      attr_reader id: String
+      attr_reader path: String?
+      attr_reader line: Integer?
+      attr_reader body: String
+      attr_reader resolved: bool
+      def self.new: (String id, String? path, Integer? line, String body, bool resolved) -> instance
+                  | (id: String, path: String?, line: Integer?, body: String, resolved: bool) -> instance
+    end
+
+    class Preview < Data
+      attr_reader text: String
+      attr_reader removed: Array[String]
+      attr_reader added: Array[String]
+      def self.new: (String text, Array[String] removed, Array[String] added) -> instance
+                  | (text: String, removed: Array[String], added: Array[String]) -> instance
+    end
+
+    class Found < Data
+      attr_reader repo: String
+      attr_reader number: Integer
+      attr_reader title: String
+      attr_reader state: String
+      attr_reader url: String
+      def self.new: (String repo, Integer number, String title, String state, String url) -> instance
+                  | (repo: String, number: Integer, title: String, state: String, url: String) -> instance
+    end
+  end
+
+  module Uml
+    class Diagram
+      class Edge < Data
+        attr_reader from: String
+        attr_reader to: String
+        attr_reader kind: Symbol
+        def self.new: (String from, String to, Symbol kind) -> instance
+                    | (from: String, to: String, kind: Symbol) -> instance
+      end
+
+      class Layer < Data
+        attr_reader name: String
+        attr_reader types: Array[String]
+        def self.new: (String name, Array[String] types) -> instance
+                    | (name: String, types: Array[String]) -> instance
+      end
+    end
+  end
+
+  class Usage
+    class Window < Data
+      attr_reader used_percentage: Numeric?
+      attr_reader resets_at: Integer?
+      def self.new: (Numeric? used_percentage, Integer? resets_at) -> instance
+                  | (used_percentage: Numeric?, resets_at: Integer?) -> instance
+    end
+  end
+
+  class Watch
+    class Event < Data
+      attr_reader type: Symbol
+      attr_reader api_url: String?
+      attr_reader conclusion: String?
+      def self.new: (Symbol type, String? api_url, String? conclusion) -> instance
+                  | (type: Symbol, api_url: String?, conclusion: String?) -> instance
+    end
+  end
+
+  module Words
+    class Finding < Data
+      attr_reader rule: Symbol
+      attr_reader line: Integer
+      attr_reader excerpt: String
+      def self.new: (Symbol rule, Integer line, String excerpt) -> instance
+                  | (rule: Symbol, line: Integer, excerpt: String) -> instance
+    end
+  end
+end
