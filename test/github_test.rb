@@ -207,6 +207,29 @@ end
     assert_empty gh.calls
   end
 
+  def issue_found(number, title) = { "number" => number, "title" => title, "state" => "OPEN", "url" => "https://github.com/o/r/issues/#{number}" }
+
+  def test_issue_search_merges_the_terms_without_duplicates_in_number_order
+    gh = FakeGh.new(JSON.generate([issue_found(9, "b"), issue_found(3, "a")]), JSON.generate([issue_found(3, "a")]))
+    found = ClaudeRuby::Issue.search("o/r", %w[Dispose read-only], gh:)
+    assert_equal [3, 9], found.map(&:number), "each issue once, by number"
+    assert_equal %w[issue list --repo o/r --state all --search read-only], gh.calls.last[0].first(8)
+  end
+
+  def test_issue_search_refuses_no_terms_and_sends_nothing
+    gh = FakeGh.new
+    assert_raises(ArgumentError) { ClaudeRuby::Issue.search("o/r", [], gh:) }
+    assert_empty gh.calls
+  end
+
+  def test_issue_unfiled_keeps_the_posts_whose_title_was_not_filed
+    gh = FakeGh.new(JSON.generate([issue_found(5, "Proposal: one table")]))
+    other = ClaudeRuby::Draft::Post.new(title: "Second proposal", body: ClaudeRuby::Draft.new("Body."))
+    unfiled = ClaudeRuby::Issue.unfiled("o/r", [post, other], author: "me", gh:)
+    assert_equal ["Second proposal"], unfiled.map(&:title), "only drafts whose title is not filed"
+    assert_equal %w[issue list --repo o/r --author me --state all], gh.calls.first[0].first(8)
+  end
+
   def test_pr_open_sends_lf_and_reads_the_body_back
     gh = FakeGh.new("https://github.com/o/r/pull/7\n", body("Fixes #6.\n"), body("Fixes #6.\n"))
     pr = ClaudeRuby::PR.open("o/r", base: "main", head: "me:topic", post: post("Fixes #6.\r\n"), gh:)

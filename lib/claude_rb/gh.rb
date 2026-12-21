@@ -7,8 +7,9 @@ module ClaudeRuby
   class Gh
     # status is gh's exit status, or nil when the error did not come from a gh exit.
     class Error < StandardError
-      attr_reader :status
+      attr_reader :status #: Integer?
 
+      #: (?String? message, ?status: Integer?) -> void
       def initialize(message = nil, status: nil)
         super(message)
         @status = status
@@ -16,6 +17,7 @@ module ClaudeRuby
     end
 
     # command is the program and its fixed arguments; tests pass a stand-in.
+    #: (?Array[String] command) -> void
     def initialize(command = ["gh"])
       @command = command
     end
@@ -23,6 +25,7 @@ module ClaudeRuby
     # Runs gh and returns its standard output; `input` goes to its standard input with LF newlines
     # (Open3 writes it in binary mode, so Windows adds no CR).
     # Raises Error with the command and gh's message when gh fails.
+    #: (*String args, ?input: String?) -> String
     def run(*args, input: nil)
       output, error, status = Open3.capture3(*@command, *args, stdin_data: Lf.lf(input.to_s))
       raise Error.new("gh #{args.join(' ')} failed: #{error.strip}", status: status.exitstatus) unless status.success?
@@ -30,6 +33,7 @@ module ClaudeRuby
       output
     end
 
+    #: (*String args, ?input: String?) -> untyped
     def json(*args, input: nil) = JSON.parse(run(*args, input:))
   end
 end

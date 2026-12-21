@@ -7,15 +7,17 @@ module ClaudeRuby
     # A `%% allow <rule> [Type]: <reason>` line accepts a limit breach; cycles and layer findings cannot be allowed.
     # `%% allow duplicates <method>: <reason>` accepts a duplicate method.
     module Review
-      LIMITS = { members: 7, dependencies: 4 }.freeze
-      STRUCTURAL_KINDS = %i[inheritance realization].freeze
+      LIMITS = { members: 7, dependencies: 4 }.freeze #: Hash[Symbol, Integer]
+      STRUCTURAL_KINDS = %i[inheritance realization].freeze #: Array[Symbol]
 
       # O(V + E) time and space.
+      #: (Diagram diagram) -> Array[String]
       def self.findings(diagram)
         cycle_findings(diagram) + layer_findings(diagram) + member_findings(diagram) + dependency_findings(diagram) +
           duplicate_findings(diagram)
       end
 
+      #: (Diagram diagram) -> Array[String]
       def self.cycle_findings(diagram)
         graph = Hash.new { |hash, type| hash[type] = [] }
         diagram.edges.each { |edge| graph[edge.from] << edge.to }
@@ -28,6 +30,7 @@ module ClaudeRuby
 
       # A type depends only on types of its own layer or of a lower one; types in no layer are not checked.
       # O(L + E) time, L layered types and E edges.
+      #: (Diagram diagram) -> Array[String]
       def self.layer_findings(diagram)
         rank, duplicates = layer_ranks(diagram.layers)
         upward = diagram.edges.filter_map do |edge|
@@ -41,9 +44,10 @@ module ClaudeRuby
       end
 
       # Returns the rank of each layered type (0 is the top layer), and a finding for each type in two layers.
+      #: (Array[Diagram::Layer] layers) -> [Hash[String, Integer], Array[String]]
       def self.layer_ranks(layers)
-        rank = {}
-        duplicates = []
+        rank = {} #: Hash[String, Integer]
+        duplicates = [] #: Array[String]
         layers.each_with_index do |layer, index|
           layer.types.each do |type|
             next rank[type] = index unless rank.key?(type)
@@ -54,28 +58,31 @@ module ClaudeRuby
         [rank, duplicates]
       end
 
+      #: (Diagram diagram) -> Array[String]
       def self.member_findings(diagram)
         diagram.members.filter_map do |type, signatures|
           count = signatures.size
-          next if count <= LIMITS[:members] || diagram.allowed?(:members, type)
+          next if count <= LIMITS.fetch(:members) || diagram.allowed?(:members, type)
 
-          "#{type} has #{count} public members (limit #{LIMITS[:members]})"
+          "#{type} has #{count} public members (limit #{LIMITS.fetch(:members)})"
         end
       end
 
       # Inheritance and interface realization are not counted: a type may extend and implement freely.
+      #: (Diagram diagram) -> Array[String]
       def self.dependency_findings(diagram)
         targets = Hash.new { |hash, type| hash[type] = [] }
         diagram.edges.each { |edge| targets[edge.from] |= [edge.to] unless STRUCTURAL_KINDS.include?(edge.kind) }
         targets.filter_map do |type, dependencies|
-          next if dependencies.size <= LIMITS[:dependencies] || diagram.allowed?(:dependencies, type)
+          next if dependencies.size <= LIMITS.fetch(:dependencies) || diagram.allowed?(:dependencies, type)
 
-          "#{type} depends on #{dependencies.size} types (limit #{LIMITS[:dependencies]})"
+          "#{type} depends on #{dependencies.size} types (limit #{LIMITS.fetch(:dependencies)})"
         end
       end
 
       # A method signature declared by types of two or more inheritance families. O(M + E α(V)) time,
       # M member signatures and E edges; union-find over inheritance and realization.
+      #: (Diagram diagram) -> Array[String]
       def self.duplicate_findings(diagram)
         family = Families.new(diagram.edges.select { STRUCTURAL_KINDS.include?(_1.kind) })
         declarers = Hash.new { |hash, signature| hash[signature] = [] }
@@ -90,12 +97,14 @@ module ClaudeRuby
 
       # Union-find with path halving: types joined by an edge belong to one family.
       class Families
+        #: (Array[Diagram::Edge] edges) -> void
         def initialize(edges)
-          @parent = {}
+          @parent = {} #: Hash[String, String]
           edges.each { |edge| join(edge.from, edge.to) }
         end
 
         # A root is a type with no parent entry.
+        #: (String type) -> String
         def root(type)
           while @parent.key?(type)
             @parent[type] = @parent.fetch(@parent[type], @parent[type])
@@ -106,6 +115,7 @@ module ClaudeRuby
 
         private
 
+        #: (String left, String right) -> void
         def join(left, right)
           left, right = root(left), root(right)
           @parent[left] = right unless left == right
@@ -114,12 +124,14 @@ module ClaudeRuby
 
       # Tarjan's strongly connected components (depth-first search with low links). O(V + E).
       module StronglyConnected
+        #: (Array[String] nodes, Hash[String, Array[String]] graph) -> Array[Array[String]]
         def self.components(nodes, graph)
-          state = { index: {}, low: {}, stack: [], on_stack: {}, next_index: 0, components: [] }
+          state = { index: {}, low: {}, stack: [], on_stack: {}, next_index: 0, components: [] } #: Hash[Symbol, untyped]
           nodes.each { |node| visit(node, graph, state) unless state[:index].key?(node) }
           state[:components]
         end
 
+        #: (String node, Hash[String, Array[String]] graph, Hash[Symbol, untyped] state) -> void
         def self.visit(node, graph, state)
           state[:index][node] = state[:low][node] = state[:next_index]
           state[:next_index] += 1
@@ -136,8 +148,9 @@ module ClaudeRuby
           close_component(node, state) if state[:low][node] == state[:index][node]
         end
 
+        #: (String root, Hash[Symbol, untyped] state) -> void
         def self.close_component(root, state)
-          component = []
+          component = [] #: Array[String]
           loop do
             node = state[:stack].pop
             state[:on_stack][node] = false

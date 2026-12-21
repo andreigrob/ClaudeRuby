@@ -5,6 +5,7 @@ require_relative "scripts"
 module ClaudeRuby
   # The `claude_rb` command: each subcommand is one row of COMMANDS, which also writes the usage.
   module Cli
+    # @rbs skip
     Subcommand = Data.define(:argument, :help, :action)
 
     COMMANDS = {
@@ -14,7 +15,7 @@ module ClaudeRuby
         findings.empty? ? 0 : 1
       end),
       "create" => Subcommand.new("PATH", "writes standard input to a new file, in LF; fails if it exists",
-                                 ->(path, _err) { Text.create(path, Text.stdin).then { 0 } }),
+                                 ->(path, _err) { Text.create(path, Text.stdin) && 0 }),
       "script" => Subcommand.new("PROJECT/PURPOSE", "saves standard input as a new time-stamped script under $CLAUDE_RB_SCRIPTS and prints its path",
                                  lambda do |target, _err|
                                    path = Scripts.save(target, Text.stdin)
@@ -23,11 +24,12 @@ module ClaudeRuby
                                    0
                                  end),
       "write" => Subcommand.new("PATH", "writes standard input to a file, in LF, replacing it",
-                                ->(path, _err) { Text.write(path, Text.stdin).then { 0 } })
-    }.freeze
+                                ->(path, _err) { Text.write(path, Text.stdin) && 0 })
+    }.freeze #: Hash[String, Subcommand]
 
     # Runs one subcommand and returns its exit status; a wrong call prints the usage and returns 2, and a
     # refused one prints its reason on one line and returns 1.
+    #: (Array[String] argv, ?err: _Output) -> Integer
     def self.run(argv, err: $stderr)
       name, argument, *rest = argv
       subcommand = COMMANDS[name]
@@ -39,6 +41,7 @@ module ClaudeRuby
       1
     end
 
+    #: (_Output err) -> Integer
     def self.usage(err)
       err.puts "usage:"
       COMMANDS.each { |name, subcommand| err.puts "  claude_rb #{name} #{subcommand.argument}  #{subcommand.help}" }

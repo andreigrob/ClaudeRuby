@@ -16,7 +16,7 @@ Gem::Specification.new do |spec|
     "rubygems_mfa_required" => "true"
   }
   spec.required_ruby_version = ">= 4.0"
-  spec.files = Dir["lib/**/*.rb", "exe/*", "README.md", "CLAUDE_README.md", "CHANGELOG.md", "LICENSE"]
+  spec.files = Dir["lib/**/*.rb", "sig/**/*.rbs", "exe/*", "README.md", "CLAUDE_README.md", "CHANGELOG.md", "LICENSE"]
   spec.bindir = "exe"
   spec.executables = ["claude_rb"]
   spec.extra_rdoc_files = ["README.md", "CLAUDE_README.md"]

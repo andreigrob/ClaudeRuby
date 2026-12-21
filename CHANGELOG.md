@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.0
+
+- Every method, attribute and constant in `lib/` has its RBS type in an inline comment (`#: (String path) -> String`), and `sig/claude_rb.rbs` declares the `Data` classes and the interfaces `_Check`, `_Renamer`, `_Renderer` and `_Output`. The gem ships `sig/`.
+- `rake typecheck` runs Steep over `lib/`, CI runs it on every push, and `rake` runs the tests and the type check.
+- `Signatures.scan(root)` reads the public methods and their inline signatures from `lib/`, and `Signatures.markdown(entries)` writes them as Markdown. `rake docs` regenerates the API reference in `README.md` and `CLAUDE_README.md` between `<!-- signatures:begin -->` and `<!-- signatures:end -->`, and a test fails when the reference is not current.
+- `Dotnet::Result#success?` compares the exit status with `== 0` instead of `.zero?`, so a result without a status (`nil`) is unsuccessful instead of raising `NoMethodError`.
+- `Text`'s methods are declared with `def self.` instead of `class << self`, which inline RBS does not read; the behavior is unchanged.
+- `Issue.search(repo, terms)` lists the issues, open and closed, that match any of the terms, each once, by number; `Issue.unfiled(repo, posts, author:)` returns the drafts whose title matches no issue the author filed.
+
 ## 0.9.0
 
 - `Usage.from_paste(text, now:)` reads the shares and resets that `/usage` prints, also inside a longer prompt, so a prompt hook can save them; a text without them gives nil windows.

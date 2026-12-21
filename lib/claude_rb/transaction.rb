@@ -9,6 +9,7 @@ module ClaudeRuby
   class Transaction
     # texts maps each path to its new text; check gets {path => copy} and returns true when the copies
     # are correct; renamer moves a file (tests pass one that fails).
+    #: (Hash[String, String] texts, ?check: _Check?, ?renamer: _Renamer) -> void
     def initialize(texts, check: nil, renamer: File.method(:rename))
       @texts = texts
       @check = check
@@ -16,6 +17,7 @@ module ClaudeRuby
     end
 
     # Writes the copies, checks them, then moves every copy into place, or restores every original.
+    #: () -> void
     def commit
       copies = @texts.to_h { |path, text| [path, write_copy(path, text)] }
       verify(copies)
@@ -26,11 +28,13 @@ module ClaudeRuby
 
     private
 
+    #: (String path, String text) -> String
     def write_copy(path, text)
       FileUtils.mkdir_p(File.dirname(path))
       sibling(path, "tmp").tap { |copy| File.binwrite(copy, Lf.lf(text)) }
     end
 
+    #: (Hash[String, String] copies) -> void
     def verify(copies)
       return if @check.nil?
 
@@ -43,28 +47,34 @@ module ClaudeRuby
     end
 
     # Backs up each original, moves its copy into place, and on any failure restores the files already moved.
+    #: (Hash[String, String] copies) -> void
     def replace(copies)
-      moved = []
-      copies.each do |path, copy|
-        backup = File.exist?(path) ? sibling(path, "bak") : nil
-        @renamer.call(path, backup) if backup
-        moved << [path, backup]
-        @renamer.call(copy, path)
+      moved = [] #: Array[[String, String?]]
+      begin
+        copies.each do |path, copy|
+          backup = File.exist?(path) ? sibling(path, "bak") : nil
+          @renamer.call(path, backup) if backup
+          moved << [path, backup]
+          @renamer.call(copy, path)
+        end
+      rescue StandardError
+        restore(moved)
+        raise
       end
       moved.each { |_, backup| remove(backup) if backup }
-    rescue StandardError
-      restore(moved)
-      raise
     end
 
+    #: (Array[[String, String?]] moved) -> void
     def restore(moved)
       moved.reverse_each do |path, backup|
         backup ? File.rename(backup, path) : remove(path)
       end
     end
 
+    #: (String path, String kind) -> String
     def sibling(path, kind) = File.join(File.dirname(path), ".#{File.basename(path)}.claude_rb-#{Process.pid}.#{kind}")
 
+    #: (String path) -> void
     def remove(path)
       File.delete(path) if File.exist?(path)
     end
