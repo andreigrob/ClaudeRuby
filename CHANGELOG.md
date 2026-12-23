@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0
+
+- Programs that edit the same file at the same time no longer overwrite each other. `Text.edit`, `Text.edit_all`, `Text.create` and `Text.write` hold a lock for each file from the read to the replace, and wait for each other for at most `text: lock_timeout` seconds (default 30), then raise `EditError`.
+- An edit raises `EditError` and changes no file when a program that does not use the lock has changed one of its files since the read.
+- `Text.write` raises `EditError` when the process read the file with `Text.read` or `Text.lines` and another program has changed it since. A file that the process did not read is replaced as before.
+- `Text.write(path, text, crlf: :keep)` writes the newlines of the text as they are.
+- `Mutant.run` keeps a change that another program makes during the block, restores the other files, and raises `EditError` that names the file that still holds the mutant.
+- One rename puts a new text in place, so a reader never finds the file missing. On Windows, a read or a replace that meets an open file is tried again for about a second.
+- Depends on digest 3.3.
+
 ## 0.12.0
 
 - `.claude_rb.yml` sets more defaults: `commit: types` and `commit: subject_limit`, `draft: rules`, `text: crlf`, and `uml: members` and `uml: dependencies`. Every default stays as it was, and an argument of a call wins over the file.

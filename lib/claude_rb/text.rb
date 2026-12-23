@@ -1,9 +1,12 @@
 require "fileutils"
 require_relative "errors"
 require_relative "lf"
+require_relative "busy"
 require_relative "path"
 require_relative "config"
 require_relative "buffer"
+require_relative "file_lock"
+require_relative "read_log"
 require_relative "transaction"
 
 module ClaudeRuby
@@ -12,13 +15,11 @@ module ClaudeRuby
   class Text
     KEEP_HINT = "To edit it and keep its CRLF newlines, set `text: crlf: keep` in #{Config::FILE}, or pass crlf: :keep." #: String
 
+    # The text of the file. A later Text.write of the file is refused if another program has changed it since.
     #: (String path) -> String
     def self.read(path)
       path = Path.from(path)
-      text = File.binread(path).force_encoding(Encoding::UTF_8)
-      raise EditError, "#{path}: not valid UTF-8; edit it with a tool that knows its encoding." unless text.valid_encoding?
-
-      text
+      load(path).tap { |text| ReadLog.read(path, text) }
     end
 
     # Yields a Buffer for one file; see edit_all.
@@ -30,6 +31,8 @@ module ClaudeRuby
     # Yields {path => Buffer} for a group of files. After the block, each changed text is written to a
     # copy, check gets {path => copy}, and only when every copy passes do the copies replace the
     # originals. A failed change, a failed check or a failed rename leaves every file as it was.
+    # The files are locked from the read to the replace, so another edit through this gem waits; a change made by
+    # a program that does not use the lock raises EditError, and is kept.
     # crlf: is :refuse or :keep; without it, the setting `text: crlf` of each file counts, else :refuse.
     # O(n) time in the total size of the files.
     #: (*String | Array[String] paths, ?check: _Check?, ?crlf: Symbol?) { (Hash[String, Buffer]) -> void } -> void
@@ -38,32 +41,46 @@ module ClaudeRuby
       twice = paths.map { |path| Path.target(Path.from(path)) }.tally.select { |_, count| count > 1 }.keys
       raise ArgumentError, "Give each path once: #{twice.join(', ')}." unless twice.empty?
 
-      files = paths.to_h { |path| [path, buffer_for(Path.from(path), crlf)] }
-      originals = files.transform_values(&:text)
-      yield files
-      changed = files.reject { |path, buffer| buffer.text == originals[path] }
-      return if changed.empty?
+      FileLock.hold(paths.map { |path| Path.from(path) }) do
+        files = paths.to_h { |path| [path, buffer_for(Path.from(path), crlf)] }
+        originals = files.transform_values(&:content)
+        yield files
+        changed = files.reject { |path, buffer| buffer.content == originals[path] }.keys
+        next if changed.empty?
 
-      Transaction.new(changed.to_h { |path, buffer| [Path.from(path), buffer.content] }, check:).commit
+        Transaction.new(changed.to_h { |path| [Path.from(path), files.fetch(path).content] }, check:,
+                        expected: changed.to_h { |path| [Path.from(path), originals[path]] }).commit
+      end
     end
 
+    # Creates a file; of several programs that create it at once, one succeeds.
     #: (String path, String text) -> void
     def self.create(path, text)
       path = Path.from(path)
-      raise EditError, "#{path}: already exists; use Text.edit or Text.write." if File.exist?(path)
+      FileLock.hold([path]) do
+        raise EditError, "#{path}: already exists; use Text.edit or Text.write." if File.exist?(path)
 
-      write(path, text)
+        Transaction.new({ path => Lf.lf(text) }, expected: { path => nil }).commit
+      end
     end
 
-    #: (String path, String text) -> void
-    def self.write(path, text)
+    # Creates or replaces the whole file, in LF; crlf: :keep writes the newlines of the text as they are.
+    # Raises EditError when this process read the file and another program has changed it since.
+    #: (String path, String text, ?crlf: Symbol?) -> void
+    def self.write(path, text, crlf: nil)
       path = Path.from(path)
-      Transaction.new({ path => Lf.lf(text) }).commit
+      Config.choice([crlf], [:keep], "crlf mode of a write") if crlf
+      FileLock.hold([path]) do
+        current = Path.bytes(path)
+        raise EditError, "#{path}: changed since this process read it; nothing was written. Read it again, or change it with Text.edit." if ReadLog.stale?(path, current)
+
+        Transaction.new({ path => crlf ? text : Lf.lf(text) }, expected: { path => current }).commit
+      end
     end
 
     #: (*String | Array[String] paths) -> void
     def self.lf!(*paths)
-      with_cr = paths.flatten.select { |path| read(path).include?("\r") }
+      with_cr = paths.flatten.select { |path| load(Path.from(path)).include?("\r") }
       raise EditError, "These files contain CR: #{with_cr.join(', ')}; convert them to LF." unless with_cr.empty?
     end
 
@@ -91,9 +108,17 @@ module ClaudeRuby
       all.drop(range.begin - 1).first(last - range.begin + 1).join
     end
 
+    #: (String path) -> String
+    def self.load(path)
+      text = Busy.retry { File.binread(path) }.force_encoding(Encoding::UTF_8)
+      raise EditError, "#{path}: not valid UTF-8; edit it with a tool that knows its encoding." unless text.valid_encoding?
+
+      text
+    end
+
     #: (String path, Symbol? crlf) -> Buffer
     def self.buffer_for(path, crlf)
-      text = read(path)
+      text = load(path)
       return Buffer.new(path, text) unless text.include?("\r")
 
       mode, = Config.choice([crlf || Config.for(path, "text")["crlf"] || :refuse], Config::CRLF_MODES, "crlf mode")
@@ -102,6 +127,6 @@ module ClaudeRuby
 
       Buffer.new(path, Lf.lf(text), newline: "\r\n")
     end
-    private_class_method :buffer_for
+    private_class_method :load, :buffer_for
   end
 end

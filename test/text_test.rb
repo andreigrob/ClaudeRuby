@@ -151,7 +151,7 @@ end
     calls = 0
     renamer = lambda do |from, to|
       calls += 1
-      raise Errno::EACCES, to if calls == 4 # the move of the second copy into place
+      raise Errno::EACCES, to if calls == 2 # the move of the second copy into place
 
       File.rename(from, to)
     end
@@ -267,6 +267,13 @@ end
     path = File.join(@dir, "c.md")
     Text.write(path, "a\r\nb\r\n")
     assert_equal "a\nb\n", bytes(path)
+  end
+
+  def test_write_keeps_crlf_when_asked
+    path = File.join(@dir, "c.txt")
+    Text.write(path, "a\r\nb\r\n", crlf: :keep)
+    assert_equal "a\r\nb\r\n", bytes(path)
+    assert_raises(ArgumentError) { Text.write(path, "a\n", crlf: :convert) }
   end
 
   def test_byte_order_mark_is_kept
