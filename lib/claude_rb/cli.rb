@@ -1,6 +1,7 @@
 require_relative "text"
 require_relative "commit"
 require_relative "scripts"
+require_relative "sync"
 
 module ClaudeRuby
   # The `claude_rb` command: each subcommand is one row of COMMANDS, which also writes the usage.
@@ -23,9 +24,14 @@ module ClaudeRuby
                                    $stdout.write("#{path}\n")
                                    0
                                  end),
+      "sync" => Subcommand.new("FOLDER", "commits what changed in a Git repository and pushes it, when its checks pass",
+                               ->(folder, _err) { Sync.new(folder).run && 0 }),
       "write" => Subcommand.new("PATH", "writes standard input to a file, in LF, replacing it",
                                 ->(path, _err) { Text.write(path, Text.stdin) && 0 })
     }.freeze #: Hash[String, Subcommand]
+
+    # The refusals that a user can act on; any other error is a defect and keeps its backtrace.
+    REFUSALS = [ArgumentError, EditError, Command::Error, Gh::Error, Repository::Error, Sync::Error].freeze #: Array[singleton(StandardError)]
 
     # Runs one subcommand and returns its exit status; a wrong call prints the usage and returns 2, and a
     # refused one prints its reason on one line and returns 1.
@@ -36,8 +42,8 @@ module ClaudeRuby
       return usage(err) unless subcommand && argument && rest.empty?
 
       subcommand.action.call(argument, err)
-    rescue ArgumentError, EditError => error
-      err.puts "claude_rb #{name}: #{error.message}"
+    rescue *REFUSALS => error
+      err.puts "claude_rb #{name}: #{error.message.split("\n").map(&:strip).join(" ")}"
       1
     end
 

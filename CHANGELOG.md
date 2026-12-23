@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0
+
+- `claude_rb sync FOLDER` and `Sync.new(folder).run` commit what changed in a Git repository and push it to the upstream of its branch, never forced. A commit that could not be pushed goes out with the next run.
+- `sync:` in `.claude_rb.yml` sets the commit message and the checks: `secrets` (the default) refuses outgoing text shaped like a secret, and `private` refuses a GitHub repository that is not private.
+- `Secrets.findings(text)` finds tokens, private keys and literal passwords by shape, and names the rule and the line, never the value.
+- `Command.capture` takes `input:`, the text for the program's standard input; without it, the program reads an empty input instead of the caller's. `Command.bytes` returns output of any encoding, and `Command::Failure` holds the program's reason.
+- A program that is not installed raises `Command::Error` or `Gh::Error` with a way to fix it, instead of `Errno::ENOENT`.
+- An empty `.claude_rb.yml` gives the default commit rules instead of raising `NoMethodError`, and one that is not valid YAML raises `ArgumentError` with its path.
+- `claude_rb` prints a refusal on one line, also when the message has several.
+
 ## 0.10.0
 
 - Every method, attribute and constant in `lib/` has its RBS type in an inline comment (`#: (String path) -> String`), and `sig/claude_rb.rbs` declares the `Data` classes and the interfaces `_Check`, `_Renamer`, `_Renderer` and `_Output`. The gem ships `sig/`.

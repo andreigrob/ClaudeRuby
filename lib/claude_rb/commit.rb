@@ -1,5 +1,4 @@
-require "yaml"
-require_relative "text"
+require_relative "config"
 require_relative "words"
 
 module ClaudeRuby
@@ -17,9 +16,7 @@ module ClaudeRuby
     # The rules named under `commit: rules:` in a `.claude_rb.yml` file, or DEFAULT_RULES without one.
     #: (String path) -> Array[Symbol]
     def self.rules_from(path)
-      return DEFAULT_RULES unless File.exist?(path)
-
-      names = YAML.safe_load(Text.read(path)).dig("commit", "rules") || DEFAULT_RULES
+      names = Config.section(path, "commit")["rules"] || DEFAULT_RULES
       names.map(&:to_sym).each { |rule| raise ArgumentError, "Unknown commit rule #{rule}; use one of #{RULES.join(', ')}." unless RULES.include?(rule) }
     end
 

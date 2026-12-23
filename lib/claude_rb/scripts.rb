@@ -24,7 +24,7 @@ module ClaudeRuby
     def self.path(target, root:, time:)
       project, purpose = target.split("/", 2)
       unless project&.match?(PROJECT) && purpose&.match?(NAME)
-        raise ArgumentError, "#{target.inspect}: write PROJECT/PURPOSE, with the purpose in kebab case, such as gsharp/add-tests."
+        raise ArgumentError, "#{target.inspect}: write PROJECT/PURPOSE, with the purpose in kebab case, such as demo/add-tests."
       end
       raise ArgumentError, "#{SHARED}/ holds shared scripts named by purpose: create them with `claude_rb create`." if project == SHARED
 

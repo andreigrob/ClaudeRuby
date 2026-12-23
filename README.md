@@ -22,6 +22,7 @@ puts ClaudeRuby::Draft.read("pr-body.md").findings # first person, attribution l
 | `Uml` | Renders Mermaid diagrams with the Mermaid CLI, and reviews class diagrams: cycles, layers, duplicate methods, size limits. |
 | `Words`, `Commit` | Text rules and commit-message rules, with the `claude_rb commit-msg` git hook. |
 | `Draft`, `PR`, `Issue`, `Gh` | Checks GitHub text before `gh` sends it, reads pull request bodies back, and handles review threads. |
+| `Sync`, `Repository`, `Secrets` | `claude_rb sync FOLDER` commits and pushes what changed in any Git repository, after the checks that it chooses. |
 
 The full guide for agents, with every rule and example, is [CLAUDE_README.md](CLAUDE_README.md). Load it into an agent's instructions; in Claude Code, add `@path/to/CLAUDE_README.md` to `CLAUDE.md`.
 
@@ -58,10 +59,12 @@ Cli.run: (Array[String] argv, ?err: _Output) -> Integer
 ### Command
 
 ```rbs
-Command.capture: (*String command, ?chdir: String) -> String
+Command.capture: (*String command, ?chdir: String, ?input: String) -> String
+Command.bytes: (*String command, ?chdir: String, ?input: String) -> String
 ```
 
-- `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF.
+- `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF; `input` goes to its standard input.
+- `Command.bytes`: The standard output of `command` as it is, in binary: for output that can hold any encoding.
 
 ### Commit
 
@@ -73,6 +76,14 @@ Commit#findings: (?Array[Symbol] rules) -> Array[Words::Finding]
 
 - `Commit.rules_from`: The rules named under `commit: rules:` in a `.claude_rb.yml` file, or DEFAULT_RULES without one.
 - `Commit#findings`: The findings of the rules, as Words::Finding.
+
+### Config
+
+```rbs
+Config.section: (String path, String name) -> Hash[String, untyped]
+```
+
+- `Config.section`: The settings under `name`; empty when the file or the section does not exist.
 
 ### Diff
 
@@ -187,6 +198,24 @@ PR#resolve: (Thread thread) -> String
 Path.from: (_ToS) -> String
 ```
 
+### Repository
+
+```rbs
+Repository#stage: () -> Array[String]
+Repository#unstage: () -> void
+Repository#commit: (String message) -> void
+Repository#push: () -> void
+Repository#unsent?: () -> bool
+Repository#outgoing_lines: () -> Array[[String, String]]
+Repository#remote_urls: () -> Array[String]
+```
+
+- `Repository#stage`: Stages every change that .gitignore allows, and returns the changed paths.
+- `Repository#push`: Pushes the branch to its upstream, never forced.
+- `Repository#unsent?`: Whether a commit waits to be pushed.
+- `Repository#outgoing_lines`: Every line that a push of the staged changes would send, with its place: the staged lines, and those of each commit that waits, also when a later one removed them.
+- `Repository#remote_urls`: The addresses that a push goes to.
+
 ### Scripts
 
 ```rbs
@@ -194,6 +223,14 @@ Scripts.save: (String target, String text, ?root: String, ?time: Time) -> String
 ```
 
 - `Scripts.save`: Writes text to a new script of the project and returns its path.
+
+### Secrets
+
+```rbs
+Secrets.findings: (String text) -> Array[Finding]
+```
+
+- `Secrets.findings`: The findings of every rule, in line order.
 
 ### Signatures
 
@@ -206,6 +243,28 @@ Signatures.fill: (String text, String generated) -> String
 - `Signatures.scan`: The public methods of every file under root/lib, sorted by owner, then in source order.
 - `Signatures.markdown`: Markdown with one heading, an rbs block and a summary list per owner.
 - `Signatures.fill`: The text with the region between BEGIN_MARK and END_MARK replaced by the generated Markdown.
+
+### Sync
+
+```rbs
+Sync#run: () -> Array[String]
+```
+
+- `Sync#run`: Commits and pushes, and returns the committed paths.
+
+### Sync::PrivateCheck
+
+```rbs
+Sync::PrivateCheck#findings: (Repository repository) -> Array[String]
+```
+
+### Sync::SecretCheck
+
+```rbs
+Sync::SecretCheck#findings: (Repository repository) -> Array[String]
+```
+
+- `Sync::SecretCheck#findings`: O(n) time in the size of the changes.
 
 ### Text
 

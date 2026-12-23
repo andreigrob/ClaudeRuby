@@ -278,6 +278,57 @@ commit:
 
 - As a git hook, in a repository: `printf '#!/bin/sh\nexec claude_rb commit-msg "$1"\n' > .git/hooks/commit-msg`. The hook prints each finding and stops the commit.
 
+## Sync
+
+`claude_rb sync FOLDER` commits every change in a Git repository and pushes it, so a folder of notes, settings or documents stays backed up. It needs `git` and a branch with an upstream, on any host:
+
+```sh
+git -C notes push -u origin main # once, to set the upstream
+claude_rb sync notes
+```
+
+```ruby
+require "claude_rb"
+
+ClaudeRuby::Sync.new("notes").run # the committed paths
+ClaudeRuby::Sync.new("notes", message: "Save {files}", checks: []).run
+```
+
+A repository chooses its settings in `.claude_rb.yml`; every setting is optional, and an argument of the call wins:
+
+```yaml
+sync:
+  message: "docs: update {files}"
+  checks: [secrets, private]
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `message` | `Update {files}` | The commit subject. `{files}` is the path of a single changed file, or a count such as `3 files`; the paths are the body. |
+| `checks` | `[secrets]` | What must pass before anything is committed or pushed; `[]` for no check. |
+
+- `secrets` refuses an outgoing line shaped like a secret, and names its place and the rule, never the value. `Secrets.findings(text)` holds the shapes: tokens of GitHub, Anthropic, AWS, Google, Slack and RubyGems, JSON web tokens, private keys, passwords in URLs, and literal password values with a digit. It cannot find a secret of another shape, or one in a binary file or a merge commit.
+- `private` refuses a GitHub repository that is not private; it needs the GitHub CLI, `gh`.
+- When a check refuses, or cannot answer, every change stays in the folder, unstaged.
+- The push is never forced: when the remote has moved, it fails, and the remote keeps its commits. A commit that could not be pushed goes out with the next run. Without a change and without such a commit, nothing uses the network.
+- A folder that is not ready is refused before anything changes: no repository, a folder inside a larger repository, an unfinished merge or rebase, no branch, no upstream, or no Git identity. `Repository::Error` says how to fix it.
+- The command prints a refusal on one line of the error output, and exits with status 1.
+
+To run it without a person, call the command from anything that runs commands:
+
+- a scheduled task: `0 * * * * claude_rb sync "$HOME/notes"` in a crontab, or a task in the Windows Task Scheduler;
+- an editor or an agent that runs a command after its work, such as a Stop hook in the `settings.json` of Claude Code:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "claude_rb sync path/to/notes", "timeout": 60 }] }
+    ]
+  }
+}
+```
+
 ## GitHub
 
 `Draft`, `PR` and `Issue` prepare and send GitHub text through `Gh`, the one boundary around the `gh` CLI. Post GitHub text only through them, never from a body built in a shell pipeline: a draft always holds LF, `Gh` sends LF, and every method that sends reads the text back. No method asks the user: show the text that `preview` or `Draft#text` returns, ask, and only then call a method that sends.
@@ -385,7 +436,7 @@ ruby "$script" path/to/file
 
 ## Types
 
-Every method, attribute and constant in `lib/` carries its RBS type in a comment, in the inline RBS syntax of rbs 4: `#: (parameters) -> result` on the line above a `def`, and a trailing `#: Type` on an attribute or a constant. The `Data` classes, whose attributes inline RBS cannot read from `Data.define`, and the small interfaces that callers implement (`_Check`, `_Renamer`, `_Renderer`, `_Output`) are declared in `sig/claude_rb.rbs`. Steep checks the code against these types, and CI runs the check on every push:
+Every method, attribute and constant in `lib/` carries its RBS type in a comment, in the inline RBS syntax of rbs 4: `#: (parameters) -> result` on the line above a `def`, and a trailing `#: Type` on an attribute or a constant. The `Data` classes, whose attributes inline RBS cannot read from `Data.define`, and the small interfaces that callers implement (`_Check`, `_SyncCheck`, `_Renamer`, `_Renderer`, `_Output`) are declared in `sig/claude_rb.rbs`. Steep checks the code against these types, and CI runs the check on every push:
 
 ```sh
 bundle exec rake typecheck
@@ -430,10 +481,12 @@ Cli.run: (Array[String] argv, ?err: _Output) -> Integer
 ### Command
 
 ```rbs
-Command.capture: (*String command, ?chdir: String) -> String
+Command.capture: (*String command, ?chdir: String, ?input: String) -> String
+Command.bytes: (*String command, ?chdir: String, ?input: String) -> String
 ```
 
-- `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF.
+- `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF; `input` goes to its standard input.
+- `Command.bytes`: The standard output of `command` as it is, in binary: for output that can hold any encoding.
 
 ### Commit
 
@@ -445,6 +498,14 @@ Commit#findings: (?Array[Symbol] rules) -> Array[Words::Finding]
 
 - `Commit.rules_from`: The rules named under `commit: rules:` in a `.claude_rb.yml` file, or DEFAULT_RULES without one.
 - `Commit#findings`: The findings of the rules, as Words::Finding.
+
+### Config
+
+```rbs
+Config.section: (String path, String name) -> Hash[String, untyped]
+```
+
+- `Config.section`: The settings under `name`; empty when the file or the section does not exist.
 
 ### Diff
 
@@ -559,6 +620,24 @@ PR#resolve: (Thread thread) -> String
 Path.from: (_ToS) -> String
 ```
 
+### Repository
+
+```rbs
+Repository#stage: () -> Array[String]
+Repository#unstage: () -> void
+Repository#commit: (String message) -> void
+Repository#push: () -> void
+Repository#unsent?: () -> bool
+Repository#outgoing_lines: () -> Array[[String, String]]
+Repository#remote_urls: () -> Array[String]
+```
+
+- `Repository#stage`: Stages every change that .gitignore allows, and returns the changed paths.
+- `Repository#push`: Pushes the branch to its upstream, never forced.
+- `Repository#unsent?`: Whether a commit waits to be pushed.
+- `Repository#outgoing_lines`: Every line that a push of the staged changes would send, with its place: the staged lines, and those of each commit that waits, also when a later one removed them.
+- `Repository#remote_urls`: The addresses that a push goes to.
+
 ### Scripts
 
 ```rbs
@@ -566,6 +645,14 @@ Scripts.save: (String target, String text, ?root: String, ?time: Time) -> String
 ```
 
 - `Scripts.save`: Writes text to a new script of the project and returns its path.
+
+### Secrets
+
+```rbs
+Secrets.findings: (String text) -> Array[Finding]
+```
+
+- `Secrets.findings`: The findings of every rule, in line order.
 
 ### Signatures
 
@@ -578,6 +665,28 @@ Signatures.fill: (String text, String generated) -> String
 - `Signatures.scan`: The public methods of every file under root/lib, sorted by owner, then in source order.
 - `Signatures.markdown`: Markdown with one heading, an rbs block and a summary list per owner.
 - `Signatures.fill`: The text with the region between BEGIN_MARK and END_MARK replaced by the generated Markdown.
+
+### Sync
+
+```rbs
+Sync#run: () -> Array[String]
+```
+
+- `Sync#run`: Commits and pushes, and returns the committed paths.
+
+### Sync::PrivateCheck
+
+```rbs
+Sync::PrivateCheck#findings: (Repository repository) -> Array[String]
+```
+
+### Sync::SecretCheck
+
+```rbs
+Sync::SecretCheck#findings: (Repository repository) -> Array[String]
+```
+
+- `Sync::SecretCheck#findings`: O(n) time in the size of the changes.
 
 ### Text
 
@@ -729,7 +838,7 @@ Words::Finding#to_s: () -> String
 
 ## Architecture
 
-The parts are independent of each other, except that `Uml`, `Dotnet` and `Mutant` go through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit` and `Scripts`.
+The parts are independent of each other, except that `Uml`, `Dotnet` and `Mutant` go through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit`, `Scripts` and `Sync`.
 
 `Text`: scripts call `Text`, which yields a `Buffer` to the edit block.
 
@@ -802,7 +911,8 @@ classDiagram
     +save(path, time)
   }
   class Command {
-    +capture(command, chdir)$ String
+    +capture(command, chdir, input)$ String
+    +bytes(command, chdir, input)$ String
   }
   class Diff {
     +lines(before, after)$ Array
@@ -835,6 +945,76 @@ classDiagram
     +fill(text, generated)$ String
   }
   Signatures ..> Text : reads lib files
+```
+
+`Sync`: `Repository` is the one boundary around `git`, and each check is one row of `Sync::CHECKS`.
+
+```mermaid
+classDiagram
+  %% layer Program: Cli
+  %% layer Library: Sync
+  %% layer Checks: Check, SecretCheck, PrivateCheck
+  %% layer Repository: Repository
+  %% layer Base: Secrets, Command, Gh, Config
+  class Cli {
+    +run(argv, err)$ Integer
+  }
+  class Sync {
+    +CHECKS Hash
+    +run() Array
+  }
+  class Check {
+    <<interface>>
+    +findings(repository) Array
+  }
+  class SecretCheck
+  class PrivateCheck
+  class Repository {
+    +stage() Array
+    +unstage()
+    +commit(message)
+    +push()
+    +unsent?() Boolean
+    +outgoing_lines() Array
+    +remote_urls() Array
+  }
+  class Secrets {
+    +findings(text)$ Array
+  }
+  class Command {
+    +capture(command, chdir, input)$ String
+    +bytes(command, chdir, input)$ String
+  }
+  class Gh {
+    +json(args) Hash
+  }
+  class Config {
+    +section(path, name)$ Hash
+  }
+  Cli ..> Sync : runs
+  Sync ..> Config : reads settings
+  Sync ..> Check : asks each
+  Sync ..> Repository : commits and pushes
+  Check <|.. SecretCheck
+  Check <|.. PrivateCheck
+  SecretCheck ..> Secrets : scans
+  SecretCheck ..> Repository : reads lines
+  PrivateCheck ..> Repository : reads the addresses
+  PrivateCheck ..> Gh : reads the visibility
+  Repository ..> Command : runs git
+```
+
+```mermaid
+flowchart TD
+  ready{"folder ready?"} -- no --> refuse["raise Repository::Error, nothing changed"]
+  ready -- yes --> stage["git add -A"]
+  stage --> work{"changes, or a waiting commit?"}
+  work -- no --> done["return the paths"]
+  work -- yes --> checks{"every check passes?"}
+  checks -- no --> unstage["unstage, raise Sync::Error"]
+  checks -- yes --> commit["commit the changes"]
+  commit --> push["git push, never forced"]
+  push --> done
 ```
 
 `Uml`: the `ClaudeRuby::Uml` facade renders through the `Mmdc` boundary, which tests replace with a fake renderer, and reviews through `Diagram` and `Review`.
