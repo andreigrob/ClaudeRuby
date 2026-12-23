@@ -4,7 +4,7 @@ Gem::Specification.new do |spec|
   spec.name = "claude_rb"
   spec.version = ClaudeRuby::VERSION
   spec.summary = "Safe text edits, Mermaid design checks, commit-message checks and GitHub drafts for coding agents."
-  spec.description = "ClaudeRuby gives a coding agent safe file edits (exact anchors, LF only, all or nothing), " \
+  spec.description = "ClaudeRuby gives a coding agent safe file edits (exact anchors, unchanged newlines, all or nothing), " \
                      "a Mermaid class-diagram review (cycles, layers, duplicates, size limits), " \
                      "commit-message rules and a git hook, and GitHub drafts that are checked before gh sends them."
   spec.authors = ["andreigrob"]

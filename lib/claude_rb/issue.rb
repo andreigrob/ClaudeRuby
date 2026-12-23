@@ -20,7 +20,7 @@ module ClaudeRuby
       url = gh.run("issue", "create", "--repo", repo, "--title", post.title, "--body-file", "-", input: post.body.clean!.text).strip
       number = url[/\d+\z/].to_i
       stored = gh.json("api", "repos/#{repo}/issues/#{number}").fetch("body").to_s
-      raise Gh::Error, "The body of #{url} differs from the draft as stored." unless post.body.stored_as?(stored)
+      raise Gh::Error, "The body of #{url} differs from the draft as stored; read it there, and correct it." unless post.body.stored_as?(stored)
 
       Filed.new(number, url, labels.reject { |label| labeled?(gh, repo, number, label) })
     end
@@ -31,7 +31,7 @@ module ClaudeRuby
     #: (String repo, Integer number, Draft draft, ?gh: Gh) -> Comment
     def self.comment(repo, number, draft, gh: Gh.new)
       posted = gh.json("api", "repos/#{repo}/issues/#{number}/comments", "-X", "POST", "-F", "body=@-", input: draft.clean!.text)
-      raise Gh::Error, "The comment #{posted["html_url"]} differs from the draft as stored." unless draft.stored_as?(posted.fetch("body").to_s)
+      raise Gh::Error, "The comment #{posted["html_url"]} differs from the draft as stored; read it there, and correct it." unless draft.stored_as?(posted.fetch("body").to_s)
 
       Comment.new(posted.fetch("id"), posted.fetch("html_url"))
     end

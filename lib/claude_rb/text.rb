@@ -2,12 +2,16 @@ require "fileutils"
 require_relative "errors"
 require_relative "lf"
 require_relative "path"
+require_relative "config"
 require_relative "buffer"
 require_relative "transaction"
 
 module ClaudeRuby
-  # Reads and writes UTF-8 text files byte for byte, writing LF newlines only.
+  # Reads and writes UTF-8 text files byte for byte. New text has LF newlines; an edit of a CRLF file is refused,
+  # or keeps its newlines, as the setting `text: crlf` or the argument `crlf:` says.
   class Text
+    KEEP_HINT = "To edit it and keep its CRLF newlines, set `text: crlf: keep` in #{Config::FILE}, or pass crlf: :keep." #: String
+
     #: (String path) -> String
     def self.read(path)
       path = Path.from(path)
@@ -18,28 +22,29 @@ module ClaudeRuby
     end
 
     # Yields a Buffer for one file; see edit_all.
-    #: (String path, ?check: _Check?) { (Buffer) -> void } -> void
-    def self.edit(path, check: nil)
-      edit_all(path, check:) { |files| yield files.fetch(path) }
+    #: (String path, ?check: _Check?, ?crlf: Symbol?) { (Buffer) -> void } -> void
+    def self.edit(path, check: nil, crlf: nil)
+      edit_all(path, check:, crlf:) { |files| yield files.fetch(path) }
     end
 
     # Yields {path => Buffer} for a group of files. After the block, each changed text is written to a
     # copy, check gets {path => copy}, and only when every copy passes do the copies replace the
     # originals. A failed change, a failed check or a failed rename leaves every file as it was.
+    # crlf: is :refuse or :keep; without it, the setting `text: crlf` of each file counts, else :refuse.
     # O(n) time in the total size of the files.
-    #: (*String | Array[String] paths, ?check: _Check?) { (Hash[String, Buffer]) -> void } -> void
-    def self.edit_all(*paths, check: nil)
+    #: (*String | Array[String] paths, ?check: _Check?, ?crlf: Symbol?) { (Hash[String, Buffer]) -> void } -> void
+    def self.edit_all(*paths, check: nil, crlf: nil)
       paths = paths.flatten
-      twice = paths.map { |path| Path.from(path) }.tally.select { |_, count| count > 1 }.keys
+      twice = paths.map { |path| Path.target(Path.from(path)) }.tally.select { |_, count| count > 1 }.keys
       raise ArgumentError, "Give each path once: #{twice.join(', ')}." unless twice.empty?
 
-      files = paths.to_h { |path| [path, buffer_for(Path.from(path))] }
+      files = paths.to_h { |path| [path, buffer_for(Path.from(path), crlf)] }
       originals = files.transform_values(&:text)
       yield files
       changed = files.reject { |path, buffer| buffer.text == originals[path] }
       return if changed.empty?
 
-      Transaction.new(changed.to_h { |path, buffer| [Path.from(path), buffer.text] }, check:).commit
+      Transaction.new(changed.to_h { |path, buffer| [Path.from(path), buffer.content] }, check:).commit
     end
 
     #: (String path, String text) -> void
@@ -53,13 +58,13 @@ module ClaudeRuby
     #: (String path, String text) -> void
     def self.write(path, text)
       path = Path.from(path)
-      Transaction.new({ path => text }).commit
+      Transaction.new({ path => Lf.lf(text) }).commit
     end
 
     #: (*String | Array[String] paths) -> void
     def self.lf!(*paths)
       with_cr = paths.flatten.select { |path| read(path).include?("\r") }
-      raise EditError, "These files contain CR: #{with_cr.join(', ')}" unless with_cr.empty?
+      raise EditError, "These files contain CR: #{with_cr.join(', ')}; convert them to LF." unless with_cr.empty?
     end
 
     # The text sent to standard input, read as bytes, in UTF-8, with CRLF turned into LF, so a heredoc can
@@ -86,21 +91,17 @@ module ClaudeRuby
       all.drop(range.begin - 1).first(last - range.begin + 1).join
     end
 
-    #: (String path) -> Buffer
-    def self.buffer_for(path)
+    #: (String path, Symbol? crlf) -> Buffer
+    def self.buffer_for(path, crlf)
       text = read(path)
-      require_lf(path, text)
-      Buffer.new(path, text)
+      return Buffer.new(path, text) unless text.include?("\r")
+
+      mode, = Config.choice([crlf || Config.for(path, "text")["crlf"] || :refuse], Config::CRLF_MODES, "crlf mode")
+      raise EditError, "#{path}: contains CR (see `git ls-files --eol`). #{KEEP_HINT}" if mode == :refuse
+      raise EditError, "#{path}: mixes LF and CRLF newlines; convert it to one kind first." unless text.gsub("\r\n", "").count("\r\n").zero?
+
+      Buffer.new(path, Lf.lf(text), newline: "\r\n")
     end
-
-    #: (String path, String text) -> void
-    def self.require_lf(path, text)
-      return unless text.include?("\r")
-
-      raise EditError, "#{path}: contains CR. Check `git ls-files --eol` first: " \
-                       "writing CRLF and converting committed line endings are both forbidden."
-    end
-
-    private_class_method :buffer_for, :require_lf
+    private_class_method :buffer_for
   end
 end

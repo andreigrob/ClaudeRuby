@@ -189,6 +189,80 @@ end
     assert_raises(EditError) { Text.create(path, "y\n") }
   end
 
+  def test_crlf_argument_keeps_the_newlines_of_the_file
+    path = file_with("one\r\n  two\r\nthree\r\n")
+    Text.edit(path, crlf: :keep) do |file|
+      refute_includes file.text, "\r"
+      file.replace_line("two", "2\n3")
+    end
+    assert_equal "one\r\n  2\r\n  3\r\nthree\r\n", bytes(path)
+  end
+
+  def test_crlf_setting_of_the_nearest_folder_counts
+    file_with("text:\n  crlf: keep\n", ".claude_rb.yml")
+    Dir.mkdir(File.join(@dir, "sub"))
+    path = file_with("one\r\n", "sub/a.txt")
+    Text.edit(path) { |file| file.replace("one", "1") }
+    assert_equal "1\r\n", bytes(path)
+  end
+
+  def test_crlf_argument_wins_over_the_setting
+    file_with("text:\n  crlf: keep\n", ".claude_rb.yml")
+    path = file_with("one\r\n")
+    assert_raises(EditError) { Text.edit(path, crlf: :refuse) { |file| file.replace("one", "1") } }
+    assert_equal "one\r\n", bytes(path)
+  end
+
+  def test_mixed_newlines_are_refused_also_with_keep
+    ["one\r\ntwo\n", "one\r\ntwo\rthree\r\n"].each do |text|
+      path = file_with(text)
+      error = assert_raises(EditError) { Text.edit(path, crlf: :keep) { |file| file.replace("one", "1") } }
+      assert_match(/mixes/, error.message)
+      assert_equal text, bytes(path)
+    end
+  end
+
+  def test_an_unknown_crlf_mode_is_refused
+    path = file_with("one\r\n")
+    error = assert_raises(ArgumentError) { Text.edit(path, crlf: :convert) { |file| file.replace("one", "1") } }
+    assert_equal "Unknown crlf mode convert; use one of refuse, keep.", error.message
+  end
+
+  def test_an_lf_file_stays_lf_with_keep
+    path = file_with("one\n")
+    Text.edit(path, crlf: :keep) { |file| file.replace("one", "1\r\n2") }
+    assert_equal "1\n2\n", bytes(path)
+  end
+
+  def test_an_edit_keeps_the_mode_of_the_file
+    path = file_with("echo one\n")
+    [0o755, 0o444].each do |mode|
+      File.chmod(mode, path)
+      before = File.stat(path).mode
+      Text.edit(path) { |file| file.insert_after("echo ", "a") }
+      assert_equal before.to_s(8), File.stat(path).mode.to_s(8)
+    end
+  ensure
+    File.chmod(0o644, path)
+  end
+
+  # Windows lets only some users make links, and Ruby then raises Errno::EACCES or NotImplementedError.
+  def link_to(target)
+    File.join(@dir, "link.txt").tap { |link| File.symlink(target, link) }
+  rescue Errno::EACCES, NotImplementedError
+    nil
+  end
+
+  def test_an_edit_through_a_link_changes_its_target
+    path = file_with("one\n")
+    return assert(Gem.win_platform?, "links must work here") unless (link = link_to(path))
+
+    Text.edit(link) { |file| file.replace("one", "two") }
+    assert File.symlink?(link), "the link must stay"
+    assert_equal "two\n", bytes(path)
+    assert_raises(ArgumentError, "one file, named twice") { Text.edit_all(path, link) { |files| files[link].replace("two", "2") } }
+  end
+
   def test_write_converts_crlf
     path = File.join(@dir, "c.md")
     Text.write(path, "a\r\nb\r\n")

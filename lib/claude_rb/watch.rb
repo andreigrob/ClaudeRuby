@@ -20,9 +20,10 @@ module ClaudeRuby
     # gh's exit status when --timeout ends the wait.
     TIMED_OUT = 8 #: Integer
 
+    # GH_HOST names another GitHub host, as it does for gh.
     #: (String repo, Integer number, ?gh: Gh) -> void
     def initialize(repo, number, gh: Gh.new)
-      @url = "https://github.com/#{repo}/pull/#{number}"
+      @url = "https://#{ENV.fetch('GH_HOST', 'github.com')}/#{repo}/pull/#{number}"
       @gh = gh
     end
 
@@ -62,11 +63,11 @@ module ClaudeRuby
       json = JSON.parse(output.lines.first.to_s)
       raise JSON::ParserError unless json.is_a?(Hash)
 
-      type = NAMES.fetch(json["type"]) { raise Gh::Error, "gh sent the event type #{json["type"].inspect}, which Watch does not know." }
+      type = NAMES.fetch(json["type"]) { raise Gh::Error, "gh sent the event type #{json["type"].inspect}, which Watch does not know; name only the events to wait for, or update claude_rb." }
       data = json["data"] || {}
       Event.new(type, data["api_url"], data["conclusion"])
     rescue JSON::ParserError
-      raise Gh::Error, "gh event listen printed no event: #{output.strip.inspect}"
+      raise Gh::Error, "gh event listen printed no event: #{output.strip.inspect}; update gh, or read the pull request instead."
     end
   end
 end

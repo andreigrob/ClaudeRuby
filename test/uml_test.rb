@@ -32,6 +32,29 @@ class UmlTest < Minitest::Test
     "# Design\n\n" + diagrams.map { |d| "```mermaid\n#{d}```\n\nText.\n\n" }.join
   end
 
+  WIDE = "classDiagram\n  class A {\n#{(1..8).map { |n| "    +m#{n}()\n" }.join}  }\n#{(1..5).map { |n| "  A ..> B#{n}\n" }.join}"
+
+  def limit_findings(**options)
+    ClaudeRuby::Uml.check([file("wide.mmd", WIDE)], renderer: FakeRenderer, **options)
+    []
+  rescue ClaudeRuby::Uml::DesignError => error
+    error.message.scan(/limit \d+/)
+  end
+
+  def test_limits_come_from_the_defaults_the_settings_or_the_argument
+    assert_equal ["limit 7", "limit 4"], limit_findings
+    file(".claude_rb.yml", "uml:\n  members: 8\n")
+    assert_equal ["limit 4"], limit_findings
+    file(".claude_rb.yml", "uml:\n  members: 8\n  dependencies: 5\n")
+    assert_empty limit_findings
+    assert_equal ["limit 6"], limit_findings(limits: { members: 6 })
+  end
+
+  def test_an_unknown_limit_is_refused
+    error = assert_raises(ArgumentError) { limit_findings(limits: { types: 3 }) }
+    assert_equal "Unknown diagram limit types; use one of members, dependencies.", error.message
+  end
+
   def test_blocks_finds_none_in_plain_text
     assert_empty ClaudeRuby::Uml.blocks("# Title\n\n```ruby\nputs 1\n```\n")
   end

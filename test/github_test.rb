@@ -25,6 +25,34 @@ class GithubTest < Minitest::Test
     def json(*args, input: nil) = JSON.parse(run(*args, input:))
   end
 
+  def test_watch_uses_the_host_that_gh_uses
+    previous = ENV.fetch("GH_HOST", nil)
+    urls = [nil, "git.example.com"].map do |host|
+      ENV["GH_HOST"] = host
+      gh = FakeGh.new(ClaudeRuby::Gh::Error.new("timed out", status: 8))
+      ClaudeRuby::Watch.new("o/r", 7, gh:).wait(:state, timeout: "1m")
+      gh.calls.flatten.grep(%r{/o/r/pull/7})
+    end
+    assert_equal [["https://github.com/o/r/pull/7"], ["https://git.example.com/o/r/pull/7"]], urls
+  ensure
+    ENV["GH_HOST"] = previous
+  end
+
+  def test_draft_rules_come_from_the_settings_unless_the_call_names_them
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "draft.md")
+      ClaudeRuby::Text.write(path, "Title\n\nI wrote TODO.\n")
+      assert_equal %i[first_person placeholder], ClaudeRuby::Draft.read(path).findings.map(&:rule).sort
+      ClaudeRuby::Text.write(File.join(dir, ".claude_rb.yml"), "draft:\n  rules: [placeholder]\n")
+      assert_equal [:placeholder], ClaudeRuby::Draft.read(path).findings.map(&:rule)
+      assert_equal [:placeholder], ClaudeRuby::Draft::Post.read(path).body.findings.map(&:rule)
+      assert_equal [:first_person], ClaudeRuby::Draft.read(path, rules: [:first_person]).findings.map(&:rule)
+      ClaudeRuby::Text.write(File.join(dir, ".claude_rb.yml"), "draft:\n  rules: [spelling]\n")
+      error = assert_raises(ArgumentError) { ClaudeRuby::Draft.read(path) }
+      assert_match(/Unknown draft rule spelling; use one of .*placeholder/, error.message)
+    end
+  end
+
 def found(repo, number, created)
   { "repository" => { "nameWithOwner" => repo }, "number" => number, "title" => "t#{number}", "state" => "merged",
     "url" => "https://github.com/#{repo}/pull/#{number}", "createdAt" => created }
@@ -84,13 +112,13 @@ end
   def test_wait_reports_output_that_is_not_an_event
     ["", "not json\n", "[1]\n"].each do |output|
       error = assert_raises(ClaudeRuby::Gh::Error) { wait_on(output) }
-      assert_equal "gh event listen printed no event: #{output.strip.inspect}", error.message
+      assert_equal "gh event listen printed no event: #{output.strip.inspect}; update gh, or read the pull request instead.", error.message
     end
   end
 
   def test_wait_reports_an_event_type_it_does_not_know
     error = assert_raises(ClaudeRuby::Gh::Error) { wait_on(%({"type":"com.other"}\n)) }
-    assert_equal %(gh sent the event type "com.other", which Watch does not know.), error.message
+    assert_equal %(gh sent the event type "com.other", which Watch does not know; name only the events to wait for, or update claude_rb.), error.message
   end
 
   def test_wait_reads_an_event_whose_data_is_null

@@ -57,10 +57,11 @@ class ScriptsTest < Minitest::Test
                    stdin_data: "puts 'hello'\n", binmode: true)
   end
 
-  def test_command_script_without_a_root_names_the_variable
-    _out, error, status = run_script_command({ Scripts::ROOT => nil })
-    refute status.success?
-    assert_includes error, Scripts::ROOT
+  def test_command_script_without_a_root_saves_under_scripts_in_the_current_folder
+    out, error, status = Open3.capture3({ Scripts::ROOT => nil }, RbConfig.ruby, "-I", LIBRARY, EXE, "script", "demo/say-hello",
+                                        stdin_data: "puts 'hello'\n", binmode: true, chdir: @root)
+    assert status.success?, error
+    assert_equal [File.basename(out.chomp)], Dir.children(File.join(@root, "scripts", "demo"))
   end
 
   def test_command_script_prints_a_refusal_on_one_line

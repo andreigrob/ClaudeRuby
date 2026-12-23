@@ -37,7 +37,7 @@ module ClaudeRuby
       url = gh.run("pr", "create", "--repo", repo, "--base", base, "--head", head, "--title", post.title, "--body-file", "-",
                    input: post.body.clean!.text).strip
       pr = new(repo, url[/\d+\z/].to_i, gh:)
-      raise Gh::Error, "The body of #{url} differs from the draft as stored." unless post.body.stored_as?(pr.body)
+      raise Gh::Error, "The body of #{url} differs from the draft as stored; read it there, and send the draft again with `update`." unless post.body.stored_as?(pr.body)
 
       pr
     end
@@ -78,7 +78,7 @@ module ClaudeRuby
     def update(draft)
       @gh.run("api", path, "-X", "PATCH", "-F", "body=@-", input: draft.clean!.text)
       sent = body
-      raise Gh::Error, "The body of #{@repo}##{@number} differs from the draft after the update." unless draft.stored_as?(sent)
+      raise Gh::Error, "The body of #{@repo}##{@number} differs from the draft after the update; read it on GitHub before another update." unless draft.stored_as?(sent)
 
       sent
     end

@@ -18,11 +18,18 @@ puts ClaudeRuby::Draft.read("pr-body.md").findings # first person, attribution l
 
 | Part | What it does |
 |---|---|
-| `Text`, `Buffer` | Edits a file with exact anchors and literal replacements, writes LF only, and writes all changes at once or none. |
+| `Text`, `Buffer` | Edits a file with exact anchors and literal replacements, never converts the newlines of a file, and writes all changes at once or none. |
+| `Command`, `Diff` | Runs a program and returns its output as LF text, and compares two texts line by line. |
+| `Scripts` | `claude_rb script PROJECT/PURPOSE` keeps every script that ran, under a time-stamped name. |
 | `Uml` | Renders Mermaid diagrams with the Mermaid CLI, and reviews class diagrams: cycles, layers, duplicate methods, size limits. |
 | `Words`, `Commit` | Text rules and commit-message rules, with the `claude_rb commit-msg` git hook. |
 | `Draft`, `PR`, `Issue`, `Gh` | Checks GitHub text before `gh` sends it, reads pull request bodies back, and handles review threads. |
+| `Watch` | Waits for the next review, check result or change of a pull request. |
 | `Sync`, `Repository`, `Secrets` | `claude_rb sync FOLDER` commits and pushes what changed in any Git repository, after the checks that it chooses. |
+| `Dotnet` | Builds and tests a .NET project, and keeps the whole log. |
+| `Mutant` | Changes code for the length of a test run, to prove that a check fails without it. |
+| `Usage` | Reads the rate-limit shares of Claude Code. |
+| `Config` | Reads `.claude_rb.yml`, the optional file that changes the defaults of the other parts. |
 
 The full guide for agents, with every rule and example, is [CLAUDE_README.md](CLAUDE_README.md). Load it into an agent's instructions; in Claude Code, add `@path/to/CLAUDE_README.md` to `CLAUDE.md`.
 
@@ -34,6 +41,7 @@ The public methods with their RBS signatures, generated from the inline types in
 ### Buffer
 
 ```rbs
+Buffer#content: () -> String
 Buffer#replace: (String | Regexp anchor, ?String? replacement, ?count: Integer) ?{ (MatchData) -> _ToS } -> String
 Buffer#replace_line: (String line, String replacement, ?count: Integer) -> String
 Buffer#insert_before_line: (String line, String addition, ?count: Integer) -> String
@@ -43,6 +51,7 @@ Buffer#insert_before: (String | Regexp anchor, String addition, ?count: Integer)
 Buffer#delete: (String | Regexp anchor, ?count: Integer) -> String
 ```
 
+- `Buffer#content`: The text with the newlines of the file.
 - `Buffer#replace`: Replaces each match of anchor (String or Regexp) with replacement, used literally, or with the block's result; the block gets the MatchData.
 - `Buffer#replace_line`: Replaces each whole line whose text, without leading and trailing blanks, equals line.
 - `Buffer#insert_before_line`: Inserts addition as whole lines before each line that matches as in replace_line, with that line's indentation.
@@ -61,29 +70,37 @@ Cli.run: (Array[String] argv, ?err: _Output) -> Integer
 ```rbs
 Command.capture: (*String command, ?chdir: String, ?input: String) -> String
 Command.bytes: (*String command, ?chdir: String, ?input: String) -> String
+Command.combined: (*String command) -> [String, Integer?]
 ```
 
 - `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF; `input` goes to its standard input.
 - `Command.bytes`: The standard output of `command` as it is, in binary: for output that can hold any encoding.
+- `Command.combined`: The standard output and error output of `command` in one text, in the order it printed them, in UTF-8 and LF, and its exit status: for programs whose failure is a result.
 
 ### Commit
 
 ```rbs
 Commit.rules_from: (String path) -> Array[Symbol]
+Commit.read: (String path, ?folder: String) -> Commit
 Commit#subject: () -> String
 Commit#findings: (?Array[Symbol] rules) -> Array[Words::Finding]
 ```
 
-- `Commit.rules_from`: The rules named under `commit: rules:` in a `.claude_rb.yml` file, or DEFAULT_RULES without one.
+- `Commit.rules_from`: The rules named under `commit: rules:` in a settings file, or DEFAULT_RULES without one.
+- `Commit.read`: Reads a message file, with the settings that apply to `folder`: git runs its hooks in the work tree, while the message can be in another folder.
 - `Commit#findings`: The findings of the rules, as Words::Finding.
 
 ### Config
 
 ```rbs
+Config.for: (String path, String name) -> Hash[String, untyped]
 Config.section: (String path, String name) -> Hash[String, untyped]
+Config.choice: (Array[untyped] names, Array[untyped] known, String what, ?String place) -> Array[Symbol]
 ```
 
-- `Config.section`: The settings under `name`; empty when the file or the section does not exist.
+- `Config.for`: The settings under `name` that apply to a file or folder; empty without a settings file.
+- `Config.section`: The settings under `name` in one settings file; empty when the file or the section does not exist.
+- `Config.choice`: The names as symbols; raises ArgumentError for one that is not known, and lists the known ones.
 
 ### Diff
 
@@ -102,11 +119,11 @@ Diff::Change#to_s: () -> String
 ### Dotnet
 
 ```rbs
-Dotnet.build: (String project, log: String, ?command: Array[String]) -> Result
-Dotnet.test: (String project, filter: String, trx: String, log: String, ?command: Array[String]) -> Result
+Dotnet.build: (String project, log: String, ?configuration: String, ?command: Array[String]) -> Result
+Dotnet.test: (String project, filter: String, trx: String, log: String, ?configuration: String, ?command: Array[String]) -> Result
 ```
 
-- `Dotnet.build`: Builds the project in Release and saves the log; a failed build is a Result, not an exception.
+- `Dotnet.build`: Builds the project, in Release unless the call names a configuration, and saves the log; a failed build is a Result, not an exception.
 - `Dotnet.test`: Runs the built tests of the project that match the filter, with a trx logger, and saves the log.
 
 ### Dotnet::Result
@@ -119,12 +136,14 @@ Dotnet::Result#success?: () -> bool
 
 ```rbs
 Draft.read: (String path, ?rules: Array[Symbol]) -> Draft
+Draft.rules_for: (String path) -> Array[Symbol]
 Draft#findings: () -> Array[Words::Finding]
 Draft#clean!: () -> self
 Draft#fill: (String placeholder, String value, ?count: Integer) -> Draft
 Draft#stored_as?: (String? posted) -> bool
 ```
 
+- `Draft.rules_for`: The Words rules that `draft: rules:` in `.claude_rb.yml` names for the file, or all of them.
 - `Draft#clean!`: Returns self when the draft has no finding; raises Error with every finding otherwise.
 - `Draft#fill`: A new draft with each placeholder replaced by value, used literally.
 - `Draft#stored_as?`: Whether GitHub stored this draft: the same bytes, apart from one trailing "\n" (chomp would also hide a CR).
@@ -144,7 +163,7 @@ Gh#run: (*String args, ?input: String?) -> String
 Gh#json: (*String args, ?input: String?) -> untyped
 ```
 
-- `Gh#run`: Runs gh and returns its standard output; `input` goes to its standard input with LF newlines (Open3 writes it in binary mode, so Windows adds no CR).
+- `Gh#run`: Runs gh and returns its standard output; `input` goes to its standard input with LF newlines.
 
 ### Issue
 
@@ -196,7 +215,10 @@ PR#resolve: (Thread thread) -> String
 
 ```rbs
 Path.from: (_ToS) -> String
+Path.target: (String path) -> String
 ```
+
+- `Path.target`: The file that a path names, through every link; the path itself when there is no such file.
 
 ### Repository
 
@@ -214,7 +236,7 @@ Repository#remote_urls: () -> Array[String]
 - `Repository#push`: Pushes the branch to its upstream, never forced.
 - `Repository#unsent?`: Whether a commit waits to be pushed.
 - `Repository#outgoing_lines`: Every line that a push of the staged changes would send, with its place: the staged lines, and those of each commit that waits, also when a later one removed them.
-- `Repository#remote_urls`: The addresses that a push goes to.
+- `Repository#remote_urls`: The addresses that a push goes to, without the user name and password that an address can hold.
 
 ### Scripts
 
@@ -270,8 +292,8 @@ Sync::SecretCheck#findings: (Repository repository) -> Array[String]
 
 ```rbs
 Text.read: (String path) -> String
-Text.edit: (String path, ?check: _Check?) { (Buffer) -> void } -> void
-Text.edit_all: (*String | Array[String] paths, ?check: _Check?) { (Hash[String, Buffer]) -> void } -> void
+Text.edit: (String path, ?check: _Check?, ?crlf: Symbol?) { (Buffer) -> void } -> void
+Text.edit_all: (*String | Array[String] paths, ?check: _Check?, ?crlf: Symbol?) { (Hash[String, Buffer]) -> void } -> void
 Text.create: (String path, String text) -> void
 Text.write: (String path, String text) -> void
 Text.lf!: (*String | Array[String] paths) -> void
@@ -298,8 +320,8 @@ Transaction#commit: () -> void
 Uml.blocks: (String text) -> Array[String]
 Uml.diagrams: (String path) -> Array[String]
 Uml.run: (Array[String] paths, ?renderer: _Renderer) -> Integer
-Uml.check: (Array[String] paths, ?renderer: _Renderer) -> Integer
-Uml.review: (String source) -> Array[String]
+Uml.check: (Array[String] paths, ?renderer: _Renderer, ?limits: Hash[Symbol, Integer]) -> Integer
+Uml.review: (String source, ?limits: Hash[Symbol, Integer]) -> Array[String]
 ```
 
 - `Uml.blocks`: The diagram bodies of the ```mermaid fences in Markdown text.
@@ -343,16 +365,16 @@ Uml::Mmdc.error_text: (String output) -> String
 ### Uml::Review
 
 ```rbs
-Uml::Review.findings: (Diagram diagram) -> Array[String]
+Uml::Review.findings: (Diagram diagram, ?Hash[Symbol, Integer] limits) -> Array[String]
 Uml::Review.cycle_findings: (Diagram diagram) -> Array[String]
 Uml::Review.layer_findings: (Diagram diagram) -> Array[String]
 Uml::Review.layer_ranks: (Array[Diagram::Layer] layers) -> [Hash[String, Integer], Array[String]]
-Uml::Review.member_findings: (Diagram diagram) -> Array[String]
-Uml::Review.dependency_findings: (Diagram diagram) -> Array[String]
+Uml::Review.member_findings: (Diagram diagram, ?Integer limit) -> Array[String]
+Uml::Review.dependency_findings: (Diagram diagram, ?Integer limit) -> Array[String]
 Uml::Review.duplicate_findings: (Diagram diagram) -> Array[String]
 ```
 
-- `Uml::Review.findings`: O(V + E) time and space.
+- `Uml::Review.findings`: `limits` replaces the named LIMITS.
 - `Uml::Review.layer_findings`: A type depends only on types of its own layer or of a lower one; types in no layer are not checked.
 - `Uml::Review.layer_ranks`: Returns the rank of each layered type (0 is the top layer), and a finding for each type in two layers.
 - `Uml::Review.dependency_findings`: Inheritance and interface realization are not counted: a type may extend and implement freely.

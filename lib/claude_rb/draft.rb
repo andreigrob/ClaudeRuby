@@ -1,3 +1,4 @@
+require_relative "config"
 require_relative "lf"
 require_relative "text"
 require_relative "words"
@@ -19,7 +20,7 @@ module ClaudeRuby
       # Reads a file whose first line is the title (a leading "# " or "Title: " is dropped)
       # and whose next non-blank line starts the body. O(n) in the file length.
       #: (String path, ?rules: Array[Symbol]) -> Post
-      def self.read(path, rules: Words::RULES.keys)
+      def self.read(path, rules: Draft.rules_for(path))
         first, rest = Lf.lf(Text.read(path)).split("\n", 2)
         new(title: first.to_s.sub(TITLE_LABEL, "").strip, body: Draft.new(rest.to_s.sub(/\A(?:[ \t]*\n)+/, ""), rules:))
       end
@@ -29,7 +30,11 @@ module ClaudeRuby
     attr_reader :rules #: Array[Symbol]
 
     #: (String path, ?rules: Array[Symbol]) -> Draft
-    def self.read(path, rules: Words::RULES.keys) = new(Text.read(path), rules:)
+    def self.read(path, rules: rules_for(path)) = new(Text.read(path), rules:)
+
+    # The Words rules that `draft: rules:` in `.claude_rb.yml` names for the file, or all of them.
+    #: (String path) -> Array[Symbol]
+    def self.rules_for(path) = Config.choice(Config.for(path, "draft")["rules"] || Words::RULES.keys, Words::RULES.keys, "draft rule")
 
     # `rules` names the Words rules that apply; a repository that allows attribution lines leaves that rule out.
     #: (String text, ?rules: Array[Symbol]) -> void
@@ -55,7 +60,7 @@ module ClaudeRuby
     #: (String placeholder, String value, ?count: Integer) -> Draft
     def fill(placeholder, value, count: 1)
       found = text.scan(placeholder).size
-      raise Error, "expected #{count} of #{placeholder.inspect} in the draft, found #{found}" unless found == count
+      raise Error, "expected #{count} of #{placeholder.inspect} in the draft, found #{found}; correct the placeholder or count:." unless found == count
 
       Draft.new(text.gsub(placeholder) { value }, rules:)
     end

@@ -43,4 +43,16 @@ class DotnetTest < Minitest::Test
     refute result.success?
     assert_equal 1, result.status
   end
+
+  def test_the_configuration_can_be_chosen
+    build = Dotnet.build("app.csproj", log:, configuration: "Debug", command: @command)
+    test = Dotnet.test("t.csproj", filter: "X", trx: "t.trx", log:, configuration: "Debug", command: @command)
+    assert_includes build.log, "build app.csproj -c Debug\n"
+    assert_includes test.log, "test t.csproj -c Debug --no-build"
+  end
+
+  def test_a_missing_program_is_named_with_a_fix
+    error = assert_raises(ClaudeRuby::Command::Missing) { Dotnet.build("app.csproj", log:, command: ["no-such-dotnet"]) }
+    assert_equal "no-such-dotnet was not found; install it, or add its folder to PATH.", error.message
+  end
 end
