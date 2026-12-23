@@ -31,6 +31,8 @@ module ClaudeRuby
       raise Error.new("gh #{args.join(' ')} failed: #{error.strip}", status: status.exitstatus) unless status.success?
 
       output
+    rescue Errno::ENOENT
+      raise Error, "gh was not found; install the GitHub CLI from https://cli.github.com, and run gh auth login."
     end
 
     #: (*String args, ?input: String?) -> untyped

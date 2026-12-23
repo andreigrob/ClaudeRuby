@@ -47,6 +47,19 @@ class CommitTest < Minitest::Test
     end
   end
 
+  def test_an_empty_or_broken_configuration_is_handled
+    Dir.mktmpdir do |dir|
+      config = File.join(dir, ".claude_rb.yml")
+      ClaudeRuby::Text.write(config, "")
+      assert_equal ClaudeRuby::Commit::DEFAULT_RULES, ClaudeRuby::Commit.rules_from(config)
+      ["commit: [", "commit: text\n"].each do |text|
+        ClaudeRuby::Text.write(config, text)
+        error = assert_raises(ArgumentError) { ClaudeRuby::Commit.rules_from(config) }
+        assert_includes error.message, config
+      end
+    end
+  end
+
   def test_hook_exits_1_and_names_each_finding
     Dir.mktmpdir do |dir|
       message = File.join(dir, "COMMIT_EDITMSG")

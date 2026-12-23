@@ -21,6 +21,11 @@ interface _Renderer
   def render: (String source) -> void
 end
 
+# A check of Sync: returns what it found in the changes that would be pushed, or an empty list.
+interface _SyncCheck
+  def findings: (Repository repository) -> Array[String]
+end
+
   module Cli
     class Subcommand < Data
       attr_reader argument: String
@@ -172,6 +177,15 @@ end
       attr_reader excerpt: String
       def self.new: (Symbol rule, Integer line, String excerpt) -> instance
                   | (rule: Symbol, line: Integer, excerpt: String) -> instance
+    end
+  end
+
+  module Secrets
+    class Finding < Data
+      attr_reader rule: Symbol
+      attr_reader line: Integer
+      def self.new: (Symbol rule, Integer line) -> instance
+                  | (rule: Symbol, line: Integer) -> instance
     end
   end
 
