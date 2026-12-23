@@ -35,12 +35,12 @@ class ClaudeReadmeCommandsTest < Minitest::Test
     run_script(code, args, env:, &)
   end
 
-  def test_the_guide_has_the_six_script_examples
-    assert_equal 6, scripts.size, "Update this test when a script example is added or removed."
+  def test_the_guide_has_the_seven_script_examples
+    assert_equal 7, scripts.size, "Update this test when a script example is added or removed."
   end
 
   def test_the_guide_has_no_ruby_e_command
-    refute_match(/ruby (-rclaude_rb )?-e /, GUIDE)
+    refute_match(/ruby (-r\w+ )?-e /, GUIDE)
   end
 
   def test_one_line_edit_replaces_the_text
@@ -62,14 +62,17 @@ class ClaudeReadmeCommandsTest < Minitest::Test
     print "args: #{ARGV.join(' ')}\r\n", "Passed!  - Failed: 0, Passed: 7\r\n"
   FAKE
 
-  # A folder whose `dotnet` command runs FAKE_DOTNET, to put first on PATH.
-  def fake_dotnet_folder(dir)
-    fake = File.join(dir, "fake_dotnet.rb")
-    File.binwrite(fake, FAKE_DOTNET)
+  # Stands in for gh: answers with one pull request, titled by its arguments.
+  FAKE_GH = 'require "json"; puts JSON.generate([{ number: 7, title: ARGV.join(" ") }])'
+
+  # Puts a command `name` that runs `code` into the folder, which goes first on PATH.
+  def fake_command(dir, name, code)
+    fake = File.join(dir, "fake_#{name}.rb")
+    File.binwrite(fake, code)
     if Gem.win_platform?
-      File.binwrite(File.join(dir, "dotnet.bat"), "@\"#{RbConfig.ruby}\" \"#{fake}\" %*\r\n")
+      File.binwrite(File.join(dir, "#{name}.bat"), "@\"#{RbConfig.ruby}\" \"#{fake}\" %*\r\n")
     else
-      launcher = File.join(dir, "dotnet")
+      launcher = File.join(dir, name)
       File.binwrite(launcher, "#!/bin/sh\nexec \"#{RbConfig.ruby}\" \"#{fake}\" \"$@\"\n")
       File.chmod(0o755, launcher)
     end
@@ -78,12 +81,21 @@ class ClaudeReadmeCommandsTest < Minitest::Test
 
   def test_dotnet_example_builds_tests_and_keeps_both_logs
     Dir.mktmpdir do |bin|
-      path = [fake_dotnet_folder(bin), ENV.fetch("PATH")].join(File::PATH_SEPARATOR)
+      path = [fake_command(bin, "dotnet", FAKE_DOTNET), ENV.fetch("PATH")].join(File::PATH_SEPARATOR)
       run_example("Dotnet.build", env: { "PATH" => path }) do |output, dir|
         assert_equal "Passed!  - Failed: 0, Passed: 7\n", output
         build_log = ClaudeRuby::Text.read(File.join(dir, "logs/build.log"))
         assert_includes build_log, "args: build test/App.Tests/App.Tests.csproj -c Release\n", "the build must be a Release build"
         assert_includes ClaudeRuby::Text.read(File.join(dir, "logs/test.log")), "--no-build --filter FullyQualifiedName~Parsing"
+      end
+    end
+  end
+
+  def test_gh_example_lists_the_pull_requests
+    Dir.mktmpdir do |bin|
+      path = [fake_command(bin, "gh", FAKE_GH), ENV.fetch("PATH")].join(File::PATH_SEPARATOR)
+      run_example("Gh.new", env: { "PATH" => path }) do |output, _dir|
+        assert_equal "7 pr list --repo OWNER/REPO --json number,title\n", ClaudeRuby::Lf.lf(output)
       end
     end
   end

@@ -8,7 +8,7 @@ Ruby 4.0 is the language for scripts, data processing and file edits. `test/clau
 
 ### Running scripts from Git Bash
 
-- Run Ruby from a script file, never with `ruby -e`, even for one edit. `claude_rb script PROJECT/PURPOSE` saves standard input as `$CLAUDE_RB_SCRIPTS/PROJECT/YYYYMMDD-HHMMSS-PURPOSE.rb` and prints the path, so every script that ran is kept, in the order it ran. Feed it a quoted heredoc: the quotes in `<<'RUBY'` stop bash from expanding `$`, backticks and backslashes. Then run the file, and run it again from the same file when it is needed again.
+- Run Ruby from a script file, never with `ruby -e`, even for one edit. `claude_rb script PROJECT/PURPOSE` saves standard input as `$CLAUDE_RB_SCRIPTS/PROJECT/YYYYMMDD-HHMMSS-PURPOSE.rb` and prints the path, so every script that ran is kept, in the order it ran. Without the variable, scripts go to `scripts/` in the current folder. Feed it a quoted heredoc: the quotes in `<<'RUBY'` stop bash from expanding `$`, backticks and backslashes. Then run the file, and run it again from the same file when it is needed again.
 - Keep scripts that serve several projects in `$CLAUDE_RB_SCRIPTS/lib`, named by purpose (`swap-text.rb`) and created with `claude_rb create`. They take every path and value from `ARGV`, and start with a comment that states what they do and their arguments. Look there before writing a new script.
 - Process all text through the gem. Never write a file with a shell redirect, `tee`, `sed -i` or a patch file: `claude_rb create` and `claude_rb write` write standard input to a file, `Text.stdin` reads it in a script, `Text.lines` reads a range of lines, `Command.capture` returns a program's output, and `Diff.lines` compares two texts.
 - Pass paths and values as arguments (`ARGV`). Do not paste them into the code.
@@ -64,7 +64,7 @@ puts %q{a\(b\)} # other delimiters keep it: a\(b\)
 
 The clean-code rules apply to scripts too:
 - Write small methods with names that state their intent. Put fixed data in constants.
-- Raise `ClaudeRuby::EditError` or `ArgumentError` with what went wrong and how to fix it. Use `abort` only in a one-line `-e`.
+- Raise `ClaudeRuby::EditError` or `ArgumentError` with what went wrong and how to fix it. Use `abort` only at the top level of a script.
 - Do not use flag arguments. Use keyword arguments for options.
 - Ruby 4.0 moved some former default gems, such as `csv`, to bundled gems. On a `LoadError`, run `gem install <name>`.
 - Test shared code with minitest: one concept per test, `Dir.mktmpdir` for files, and a mutant run that proves each new check fails without the code it tests.
@@ -115,11 +115,17 @@ rows = CSV.parse(ClaudeRuby::Text.read("table.csv"), headers: true)
 puts rows.sum { |row| row["count"].to_i }
 ```
 
-For `gh` and other JSON output, ask for the fields with `--json`, and read them from standard input:
+For the JSON output of `gh`, ask for the fields with `--json`, and read them with `Gh#json`:
 
 ```sh
-gh pr list --repo OWNER/REPO --json number,title |
-  ruby -rjson -e 'JSON.parse($stdin.read).each { |pr| puts "#{pr["number"]} #{pr["title"]}" }'
+script=$(claude_rb script demo/list-pull-requests <<'RUBY'
+require "claude_rb"
+
+pulls = ClaudeRuby::Gh.new.json("pr", "list", "--repo", ARGV[0], "--json", "number,title")
+pulls.each { |pull| puts "#{pull["number"]} #{pull["title"]}" }
+RUBY
+)
+ruby "$script" OWNER/REPO
 ```
 
 Read a large file one line at a time, and do not load it whole. A session transcript (`.jsonl`, tens of MB) has one JSON value per line:
@@ -136,7 +142,7 @@ puts tool_calls
 
 ### Program output and comparison
 
-`Command.capture` runs a program and returns its standard output as LF text, and raises `Command::Error` with the exit status and the error output when it fails. `Diff.lines` lists the lines that differ, from the longest common subsequence: `-` for a line only in the first text, `+` for one only in the second, with its line number. It is empty when the texts are equal byte for byte.
+`Command.capture` runs a program and returns its standard output as LF text, and raises `Command::Failure` with the exit status (`status`) and the error output (`reason`) when it fails, or `Command::Missing` when it is not installed; both are a `Command::Error`. `input:` is the text for its standard input, sent in LF; without it, the input is empty. `Command.bytes` returns the output unchanged, for output that is not UTF-8 text, and `Command.combined` returns the output and error output in one text, with the exit status, for a program whose failure is a result. `Diff.lines` lists the lines that differ, from the longest common subsequence: `-` for a line only in the first text, `+` for one only in the second, with its line number. It is empty when the texts are equal byte for byte.
 
 ```ruby
 require "rbconfig"
@@ -147,17 +153,51 @@ after = ClaudeRuby::Command.capture(RbConfig.ruby, "-e", "puts %w[--help --verbo
 puts ClaudeRuby::Diff.lines(before, after)
 ```
 
+## Settings
+
+Every feature works without setup. A `.claude_rb.yml` changes the defaults: the nearest one counts, from the folder of the file that is worked on upwards, and only that one. `claude_rb commit-msg` starts in the current folder, and `claude_rb sync` in the synced one. An argument of a call wins over the file.
+
+```yaml
+commit:
+  types: [archive]
+  subject_limit: 100
+draft:
+  rules: [placeholder]
+sync:
+  message: "docs: update {files}"
+text:
+  crlf: keep
+uml:
+  members: 10
+  dependencies: 6
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `commit: rules` | `conventional`, `length`, `blank_line`, `first_person` | The rules for commit messages; see "Commit". |
+| `commit: types` | none | Subject types that are allowed next to the standard ones. |
+| `commit: subject_limit` | `72` | The most characters of a subject. |
+| `draft: rules` | `first_person`, `attribution`, `placeholder` | The text rules for drafts that are read from a file. |
+| `sync: message` | `Update {files}` | The commit subject; see "Sync". |
+| `sync: checks` | `secrets` | What must pass before a push; see "Sync". |
+| `text: crlf` | `refuse` | An edit of a CRLF file: `refuse`, or `keep` its newlines. |
+| `uml: members` | `7` | The most public members of one type. |
+| `uml: dependencies` | `4` | The most outgoing dependencies of one type. |
+
+A section or setting that does not exist, and a value of another kind, raise `ArgumentError`, which names the file and what is valid.
+
 ## Text
 
 `ClaudeRuby::Text` edits UTF-8 text files the safe way:
 - it reads and writes bytes (`binread`, `binwrite`), so Windows text mode never adds CR;
-- it writes LF only, and turns CRLF in new text into LF;
+- it turns CRLF in new text into LF. `create` and `write` always write LF, also when `write` replaces a CRLF file;
 - every anchor must occur exactly `count:` times (default 1), or `EditError` names the file, the anchor and the count;
 - an anchor is a String or a Regexp; anything else, such as the `nil` from a `text[/pattern/]` that found nothing, raises `ArgumentError` with the file name;
 - replacement text is literal: `\1`, `\\` and `\&` are not expanded;
 - all changes in one `edit` block are written once, at the end; if one fails, the file is unchanged;
 - it writes each changed file to a copy next to it, runs the `check:` callable on the copies, and only when every copy passes does it move the copies over the originals; `Text.edit_all` does this for a group of files, so a failed change, a failed check or a failed rename changes no file of the group;
-- it refuses to edit a file that already contains CR, because converting committed line endings is forbidden;
+- an edit never converts the newlines of a file. It refuses to edit a file that contains CR; with the setting `text: crlf: keep`, or `crlf: :keep` in the call, a CRLF file is edited as LF text and written back in CRLF, so only the edited lines change. A file that mixes newlines is always refused;
+- it keeps the mode of a file, such as an executable script, and an edit through a symbolic link changes the file that the link names;
 - it accepts Git Bash paths such as `/c/work/...`.
 
 One edit from Git Bash:
@@ -248,8 +288,8 @@ ruby "$script" docs/design.md diagram.mmd
 - The review reads each relation as "from depends on to" (`A <|-- B`: B depends on A; `A ..> B`: A depends on B), and finds:
   - dependency cycles, over all relations (Tarjan's algorithm, O(V + E));
   - a dependency from a type in a lower layer on a type in a higher one, over all relations (O(L + E));
-  - more than 7 public members in one type (`-`, `#` and `~` members are not counted);
-  - more than 4 outgoing dependencies from one type; inheritance (`<|--`) and interface realization (`<|..`) are not counted.
+  - more than 7 public members (the setting `uml: members`) in one type (`-`, `#` and `~` members are not counted);
+  - more than 4 outgoing dependencies (the setting `uml: dependencies`) from one type; inheritance (`<|--`) and interface realization (`<|..`) are not counted.
   - a method declared by types that share no base type (DRY): the same signature in two inheritance families, found by union-find, O(M + E α(V)); fields are not compared.
 - A label that Mermaid 13 renders as a Markdown link: `[text](target)` in any label of a state diagram, or in a flowchart Markdown string (`` "`…`" ``); `List[T](size)` shows as "ListT" with a link. Class, sequence and other flowchart labels stay text. Write `[` and `]` as `#91;` and `#93;`. The check reads the source, because the Mermaid CLI bundles Mermaid 12.4.1, which does not show the link.
 - The number of types is not limited: many small types are fine when they make the code more elegant.
@@ -268,7 +308,7 @@ message = ClaudeRuby::Commit.new("fix(text): keep CR out of new files\n\nThe buf
 puts message.findings(ClaudeRuby::Commit::RULES).size
 ```
 
-- The rules are `conventional` (a `type(scope)!: summary` subject), `length` (at most 72 characters), `blank_line` (after the subject), `first_person` and `attribution`.
+- The rules are `conventional` (a `type(scope)!: summary` subject, with a type of `Commit::TYPES` or of the setting `commit: types`), `length` (at most 72 characters, or `commit: subject_limit`), `blank_line` (after the subject), `first_person` and `attribution`.
 - A repository names its rules in `.claude_rb.yml`; without the file, every rule except `attribution` applies:
 
 ```yaml
@@ -276,6 +316,7 @@ commit:
   rules: [conventional, length, blank_line, first_person, attribution]
 ```
 
+- The subjects that Git writes (`Merge branch`, `Revert "`, `Reapply "`, `fixup!`, `squash!`, `amend!`, and `Merge pull request` of GitHub) pass `conventional` and `length`. Comment lines and the diff of `git commit --verbose` are not checked.
 - As a git hook, in a repository: `printf '#!/bin/sh\nexec claude_rb commit-msg "$1"\n' > .git/hooks/commit-msg`. The hook prints each finding and stops the commit.
 
 ## Sync
@@ -308,7 +349,7 @@ sync:
 | `checks` | `[secrets]` | What must pass before anything is committed or pushed; `[]` for no check. |
 
 - `secrets` refuses an outgoing line shaped like a secret, and names its place and the rule, never the value. `Secrets.findings(text)` holds the shapes: tokens of GitHub, Anthropic, AWS, Google, Slack and RubyGems, JSON web tokens, private keys, passwords in URLs, and literal password values with a digit. It cannot find a secret of another shape, or one in a binary file or a merge commit.
-- `private` refuses a GitHub repository that is not private; it needs the GitHub CLI, `gh`.
+- `private` refuses a GitHub repository that is not private, and names its address without a user name or password; it needs the GitHub CLI, `gh`.
 - When a check refuses, or cannot answer, every change stays in the folder, unstaged.
 - The push is never forced: when the remote has moved, it fails, and the remote keeps its commits. A commit that could not be pushed goes out with the next run. Without a change and without such a commit, nothing uses the network.
 - A folder that is not ready is refused before anything changes: no repository, a folder inside a larger repository, an unfinished merge or rebase, no branch, no upstream, or no Git identity. `Repository::Error` says how to fix it.
@@ -359,15 +400,14 @@ event&.conclusion                                               # "success" or "
 yesterday = ClaudeRuby::PR.search(author: "me", created: Time.now.utc.to_date - 1) # PR::Found items, oldest first
 ```
 
-- `Draft.new(text, rules:)` takes the `Words` rules that apply. A repository that adds attribution lines to its pull requests leaves `:attribution` out.
+- `Draft.new(text, rules:)` and `Draft.read(path, rules:)` take the `Words` rules that apply. `Draft.read` takes them from the setting `draft: rules` when the call names none. A repository that adds attribution lines to its pull requests leaves `attribution` out.
 - `Draft#fill(placeholder, value, count:)` replaces a placeholder literally, and raises `Draft::Error` unless it occurs exactly `count` times.
 - `PR.open`, `update`, `reply`, `Issue.file` and `Issue.comment` refuse a draft with findings (`Draft::Error`, every finding listed) and send nothing.
 - `Gh::Error` names the command and the message from `gh`; `PR.open`, `update`, `Issue.file` and `Issue.comment` raise it too when the body read back differs from the draft by any byte, a CR included.
 - `PR.search(author:, created:)` lists the pull requests that the author created on one UTC day, as `PR::Found` (`repo`, `number`, `title`, `state`, `url`), oldest first. `created` is a `Date`; any other value raises `ArgumentError` and sends nothing.
 - `Issue.search(repo, terms)` lists the issues, open and closed, that match any term, each once, as `Issue::Found` (`number`, `title`, `state`, `url`), by number: the duplicate search before filing. No terms raise `ArgumentError` and send nothing.
 - `Issue.unfiled(repo, posts, author:)` returns the posts whose title matches no issue the author filed, open or closed, so a list of unfiled drafts comes from the tracker, not from notes.
-- **Date ranges:** a list for a day ("yesterday", "today") selects items by creation date in UTC, and the reply says so. Items from earlier days that are still in progress are named apart from the list, not mixed into it.
-- `Watch#wait(*events, timeout:)` waits with `gh event listen` for the first of `:review`, `:state`, `:head`, `:conflict` and `:checks` (the table `Watch::EVENTS`), and returns a `Watch::Event` (`type`, `api_url`, `conclusion`), or nil when the timeout ends the wait. The timeout is seconds or a gh duration (`"30m"`). An unknown name, or a timeout of another type, raises `ArgumentError` and sends nothing; gh output that is not a known event raises `Gh::Error`, which quotes it. Events are thin and earlier ones are not replayed: read the pull request after each event. `Gh::Error#status` is gh's exit status.
+- `Watch#wait(*events, timeout:)` waits with `gh event listen` for the first of `:review`, `:state`, `:head`, `:conflict` and `:checks` (the table `Watch::EVENTS`), and returns a `Watch::Event` (`type`, `api_url`, `conclusion`), or nil when the timeout ends the wait. The timeout is seconds or a gh duration (`"30m"`). An unknown name, or a timeout of another type, raises `ArgumentError` and sends nothing; gh output that is not a known event raises `Gh::Error`, which quotes it. Events are thin and earlier ones are not replayed: read the pull request after each event. `Gh::Error#status` is gh's exit status. `GH_HOST` names another GitHub host, as it does for `gh`.
 
 ## Usage
 
@@ -398,7 +438,7 @@ puts usage.line # 5h 13% · 7d 83%
 
 ## Dotnet
 
-`ClaudeRuby::Dotnet` is the one boundary around the `dotnet` CLI. `build(project, log:)` builds in Release; `test(project, filter:, trx:, log:)` runs the built tests (`--no-build`) that match the filter, with a trx logger. Both save the whole output as LF text in `log`, and return a `Dotnet::Result` (`status`, `summary`, `log`, `success?`): a failed build or test is a result, not an exception. `command:` replaces `["dotnet"]`, for a stand-in in tests.
+`ClaudeRuby::Dotnet` is the one boundary around the `dotnet` CLI. `build(project, log:)` builds in Release, or in the `configuration:` of the call; `test(project, filter:, trx:, log:)` runs the built tests (`--no-build`) that match the filter, with a trx logger. Both save the whole output as LF text in `log`, and return a `Dotnet::Result` (`status`, `summary`, `log`, `success?`): a failed build or test is a result, not an exception, and a missing `dotnet` raises `Command::Missing`. `command:` replaces `["dotnet"]`, for a stand-in in tests.
 
 ```sh
 script=$(claude_rb script demo/build-and-test <<'RUBY'
@@ -412,9 +452,6 @@ RUBY
 )
 ruby "$script" test/App.Tests/App.Tests.csproj "FullyQualifiedName~Parsing"
 ```
-
-- **Reuse built tools:** when a tool the project builds (a formatter, a CLI) is not built in the current worktree, run the main clone's build of it rather than building it again, and name the build used. Build it in the worktree only when the change touches the tool itself.
-- **Syntax from the pinned compiler:** copy language syntax only from source that the project's pinned compiler builds (its own source tree), never from test inputs, samples or strings that a newer in-tree compiler compiles. Syntax that only the newer compiler accepts fails the pinned build.
 
 ## Mutant
 
@@ -456,6 +493,7 @@ bundle exec rake docs
 ### Buffer
 
 ```rbs
+Buffer#content: () -> String
 Buffer#replace: (String | Regexp anchor, ?String? replacement, ?count: Integer) ?{ (MatchData) -> _ToS } -> String
 Buffer#replace_line: (String line, String replacement, ?count: Integer) -> String
 Buffer#insert_before_line: (String line, String addition, ?count: Integer) -> String
@@ -465,6 +503,7 @@ Buffer#insert_before: (String | Regexp anchor, String addition, ?count: Integer)
 Buffer#delete: (String | Regexp anchor, ?count: Integer) -> String
 ```
 
+- `Buffer#content`: The text with the newlines of the file.
 - `Buffer#replace`: Replaces each match of anchor (String or Regexp) with replacement, used literally, or with the block's result; the block gets the MatchData.
 - `Buffer#replace_line`: Replaces each whole line whose text, without leading and trailing blanks, equals line.
 - `Buffer#insert_before_line`: Inserts addition as whole lines before each line that matches as in replace_line, with that line's indentation.
@@ -483,29 +522,37 @@ Cli.run: (Array[String] argv, ?err: _Output) -> Integer
 ```rbs
 Command.capture: (*String command, ?chdir: String, ?input: String) -> String
 Command.bytes: (*String command, ?chdir: String, ?input: String) -> String
+Command.combined: (*String command) -> [String, Integer?]
 ```
 
 - `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF; `input` goes to its standard input.
 - `Command.bytes`: The standard output of `command` as it is, in binary: for output that can hold any encoding.
+- `Command.combined`: The standard output and error output of `command` in one text, in the order it printed them, in UTF-8 and LF, and its exit status: for programs whose failure is a result.
 
 ### Commit
 
 ```rbs
 Commit.rules_from: (String path) -> Array[Symbol]
+Commit.read: (String path, ?folder: String) -> Commit
 Commit#subject: () -> String
 Commit#findings: (?Array[Symbol] rules) -> Array[Words::Finding]
 ```
 
-- `Commit.rules_from`: The rules named under `commit: rules:` in a `.claude_rb.yml` file, or DEFAULT_RULES without one.
+- `Commit.rules_from`: The rules named under `commit: rules:` in a settings file, or DEFAULT_RULES without one.
+- `Commit.read`: Reads a message file, with the settings that apply to `folder`: git runs its hooks in the work tree, while the message can be in another folder.
 - `Commit#findings`: The findings of the rules, as Words::Finding.
 
 ### Config
 
 ```rbs
+Config.for: (String path, String name) -> Hash[String, untyped]
 Config.section: (String path, String name) -> Hash[String, untyped]
+Config.choice: (Array[untyped] names, Array[untyped] known, String what, ?String place) -> Array[Symbol]
 ```
 
-- `Config.section`: The settings under `name`; empty when the file or the section does not exist.
+- `Config.for`: The settings under `name` that apply to a file or folder; empty without a settings file.
+- `Config.section`: The settings under `name` in one settings file; empty when the file or the section does not exist.
+- `Config.choice`: The names as symbols; raises ArgumentError for one that is not known, and lists the known ones.
 
 ### Diff
 
@@ -524,11 +571,11 @@ Diff::Change#to_s: () -> String
 ### Dotnet
 
 ```rbs
-Dotnet.build: (String project, log: String, ?command: Array[String]) -> Result
-Dotnet.test: (String project, filter: String, trx: String, log: String, ?command: Array[String]) -> Result
+Dotnet.build: (String project, log: String, ?configuration: String, ?command: Array[String]) -> Result
+Dotnet.test: (String project, filter: String, trx: String, log: String, ?configuration: String, ?command: Array[String]) -> Result
 ```
 
-- `Dotnet.build`: Builds the project in Release and saves the log; a failed build is a Result, not an exception.
+- `Dotnet.build`: Builds the project, in Release unless the call names a configuration, and saves the log; a failed build is a Result, not an exception.
 - `Dotnet.test`: Runs the built tests of the project that match the filter, with a trx logger, and saves the log.
 
 ### Dotnet::Result
@@ -541,12 +588,14 @@ Dotnet::Result#success?: () -> bool
 
 ```rbs
 Draft.read: (String path, ?rules: Array[Symbol]) -> Draft
+Draft.rules_for: (String path) -> Array[Symbol]
 Draft#findings: () -> Array[Words::Finding]
 Draft#clean!: () -> self
 Draft#fill: (String placeholder, String value, ?count: Integer) -> Draft
 Draft#stored_as?: (String? posted) -> bool
 ```
 
+- `Draft.rules_for`: The Words rules that `draft: rules:` in `.claude_rb.yml` names for the file, or all of them.
 - `Draft#clean!`: Returns self when the draft has no finding; raises Error with every finding otherwise.
 - `Draft#fill`: A new draft with each placeholder replaced by value, used literally.
 - `Draft#stored_as?`: Whether GitHub stored this draft: the same bytes, apart from one trailing "\n" (chomp would also hide a CR).
@@ -566,7 +615,7 @@ Gh#run: (*String args, ?input: String?) -> String
 Gh#json: (*String args, ?input: String?) -> untyped
 ```
 
-- `Gh#run`: Runs gh and returns its standard output; `input` goes to its standard input with LF newlines (Open3 writes it in binary mode, so Windows adds no CR).
+- `Gh#run`: Runs gh and returns its standard output; `input` goes to its standard input with LF newlines.
 
 ### Issue
 
@@ -618,7 +667,10 @@ PR#resolve: (Thread thread) -> String
 
 ```rbs
 Path.from: (_ToS) -> String
+Path.target: (String path) -> String
 ```
+
+- `Path.target`: The file that a path names, through every link; the path itself when there is no such file.
 
 ### Repository
 
@@ -636,7 +688,7 @@ Repository#remote_urls: () -> Array[String]
 - `Repository#push`: Pushes the branch to its upstream, never forced.
 - `Repository#unsent?`: Whether a commit waits to be pushed.
 - `Repository#outgoing_lines`: Every line that a push of the staged changes would send, with its place: the staged lines, and those of each commit that waits, also when a later one removed them.
-- `Repository#remote_urls`: The addresses that a push goes to.
+- `Repository#remote_urls`: The addresses that a push goes to, without the user name and password that an address can hold.
 
 ### Scripts
 
@@ -692,8 +744,8 @@ Sync::SecretCheck#findings: (Repository repository) -> Array[String]
 
 ```rbs
 Text.read: (String path) -> String
-Text.edit: (String path, ?check: _Check?) { (Buffer) -> void } -> void
-Text.edit_all: (*String | Array[String] paths, ?check: _Check?) { (Hash[String, Buffer]) -> void } -> void
+Text.edit: (String path, ?check: _Check?, ?crlf: Symbol?) { (Buffer) -> void } -> void
+Text.edit_all: (*String | Array[String] paths, ?check: _Check?, ?crlf: Symbol?) { (Hash[String, Buffer]) -> void } -> void
 Text.create: (String path, String text) -> void
 Text.write: (String path, String text) -> void
 Text.lf!: (*String | Array[String] paths) -> void
@@ -720,8 +772,8 @@ Transaction#commit: () -> void
 Uml.blocks: (String text) -> Array[String]
 Uml.diagrams: (String path) -> Array[String]
 Uml.run: (Array[String] paths, ?renderer: _Renderer) -> Integer
-Uml.check: (Array[String] paths, ?renderer: _Renderer) -> Integer
-Uml.review: (String source) -> Array[String]
+Uml.check: (Array[String] paths, ?renderer: _Renderer, ?limits: Hash[Symbol, Integer]) -> Integer
+Uml.review: (String source, ?limits: Hash[Symbol, Integer]) -> Array[String]
 ```
 
 - `Uml.blocks`: The diagram bodies of the ```mermaid fences in Markdown text.
@@ -765,16 +817,16 @@ Uml::Mmdc.error_text: (String output) -> String
 ### Uml::Review
 
 ```rbs
-Uml::Review.findings: (Diagram diagram) -> Array[String]
+Uml::Review.findings: (Diagram diagram, ?Hash[Symbol, Integer] limits) -> Array[String]
 Uml::Review.cycle_findings: (Diagram diagram) -> Array[String]
 Uml::Review.layer_findings: (Diagram diagram) -> Array[String]
 Uml::Review.layer_ranks: (Array[Diagram::Layer] layers) -> [Hash[String, Integer], Array[String]]
-Uml::Review.member_findings: (Diagram diagram) -> Array[String]
-Uml::Review.dependency_findings: (Diagram diagram) -> Array[String]
+Uml::Review.member_findings: (Diagram diagram, ?Integer limit) -> Array[String]
+Uml::Review.dependency_findings: (Diagram diagram, ?Integer limit) -> Array[String]
 Uml::Review.duplicate_findings: (Diagram diagram) -> Array[String]
 ```
 
-- `Uml::Review.findings`: O(V + E) time and space.
+- `Uml::Review.findings`: `limits` replaces the named LIMITS.
 - `Uml::Review.layer_findings`: A type depends only on types of its own layer or of a lower one; types in no layer are not checked.
 - `Uml::Review.layer_ranks`: Returns the rank of each layered type (0 is the top layer), and a finding for each type in two layers.
 - `Uml::Review.dependency_findings`: Inheritance and interface realization are not counted: a type may extend and implement freely.
@@ -838,7 +890,7 @@ Words::Finding#to_s: () -> String
 
 ## Architecture
 
-The parts are independent of each other, except that `Uml`, `Dotnet` and `Mutant` go through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit`, `Scripts` and `Sync`.
+`Config`, `Command`, `Lf` and `Path` are the base: `Config` reads the settings for every part that has some, and `Command` starts every external program. `Uml`, `Dotnet` and `Mutant` go through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit`, `Scripts` and `Sync`.
 
 `Text`: scripts call `Text`, which yields a `Buffer` to the edit block.
 
@@ -846,11 +898,15 @@ The parts are independent of each other, except that `Uml`, `Dotnet` and `Mutant
 classDiagram
   %% allow members Buffer: one method per kind of edit, each checking its anchor count
   %% allow members Text: the file facade, one method per file operation
-  %% allow dependencies Text: facade over the buffer, the transaction, paths, LF and its error
+  %% allow dependencies Text: facade over the buffer, the transaction, the settings, paths, LF and its error
+  %% layer Facade: Text
+  %% layer Edit: Buffer, Transaction
+  %% layer Settings: Config
+  %% layer Base: Lf, Path, EditError
   class Text {
     +read(path) String
-    +edit(path, check)
-    +edit_all(paths, check)
+    +edit(path, check, crlf)
+    +edit_all(paths, check, crlf)
     +create(path, text)
     +write(path, text)
     +lf!(paths)
@@ -859,6 +915,7 @@ classDiagram
   }
   class Buffer {
     +text String
+    +content() String
     +replace(anchor, replacement, count)
     +replace_line(line, replacement, count)
     +insert_after(anchor, addition, count)
@@ -875,12 +932,20 @@ classDiagram
   }
   class Path {
     +from(path) String
+    +target(path) String
   }
   class EditError
   Text ..> Buffer : yields
   Text ..> Transaction : replaces files
-  Transaction ..> Lf : writes LF
+  class Config {
+    +for(path, name)$ Hash
+    +section(path, name)$ Hash
+    +choice(names, known, what, place)$ Array
+  }
+  Text ..> Config : reads crlf
+  Config ..> Path : converts paths
   Transaction ..> EditError : raises
+  Transaction ..> Path : follows links
   Text ..> Path : converts paths
   Text ..> Lf : writes LF
   Text ..> EditError : raises
@@ -894,8 +959,8 @@ classDiagram
 ```mermaid
 classDiagram
   %% layer Program: Cli
-  %% layer Library: Text, Commit, Command, Diff, Scripts, Usage, Dotnet, Mutant, Signatures
-  %% layer Base: Lf
+  %% layer Library: Text, Commit, Diff, Scripts, Usage, Dotnet, Mutant, Signatures
+  %% layer Base: Command, Lf
   class Cli {
     +COMMANDS Hash
     +run(argv, err)$ Integer
@@ -913,6 +978,7 @@ classDiagram
   class Command {
     +capture(command, chdir, input)$ String
     +bytes(command, chdir, input)$ String
+    +combined(command)$ Array
   }
   class Diff {
     +lines(before, after)$ Array
@@ -930,14 +996,14 @@ classDiagram
   Diff *-- Change : lists
   Usage ..> Text : writes the file
   class Dotnet {
-    +build(project, log, command)$ Result
-    +test(project, filter, trx, log, command)$ Result
+    +build(project, log, configuration, command)$ Result
+    +test(project, filter, trx, log, configuration, command)$ Result
   }
   class Mutant {
     +run(changes)$ Object
   }
   Dotnet ..> Text : writes the log
-  Dotnet ..> Lf : reads LF
+  Dotnet ..> Command : runs dotnet
   Mutant ..> Text : edits all or nothing
   class Signatures {
     +scan(root)$ Array
@@ -984,12 +1050,14 @@ classDiagram
   class Command {
     +capture(command, chdir, input)$ String
     +bytes(command, chdir, input)$ String
+    +combined(command)$ Array
   }
   class Gh {
     +json(args) Hash
   }
   class Config {
-    +section(path, name)$ Hash
+    +for(path, name)$ Hash
+    +choice(names, known, what, place)$ Array
   }
   Cli ..> Sync : runs
   Sync ..> Config : reads settings
@@ -1021,17 +1089,17 @@ flowchart TD
 
 ```mermaid
 classDiagram
-  %% allow dependencies Uml: facade over the renderer, the parser, the review and the file reader
+  %% allow dependencies Uml: facade over the renderer, the parser, the review, the settings and the file reader
   %% layer Facade: Uml
   %% layer Review: Review
   %% layer Model: Diagram, Mmdc
-  %% layer Errors: RenderError, DesignError
+  %% layer Base: Text, Config, Command, RenderError, DesignError
   class Uml {
     +blocks(text) Array
     +diagrams(path) Array
     +run(paths, renderer) Integer
-    +check(paths, renderer) Integer
-    +review(source) Array
+    +check(paths, renderer, limits) Integer
+    +review(source, limits) Array
   }
   class Mmdc {
     +render(source)
@@ -1045,7 +1113,7 @@ classDiagram
     +allowed?(rule, type) Boolean
   }
   class Review {
-    +findings(diagram)$ Array
+    +findings(diagram, limits)$ Array
   }
   class RenderError
   class DesignError
@@ -1053,6 +1121,8 @@ classDiagram
   Uml ..> Diagram : parses
   Uml ..> Review : reviews
   Uml ..> Text : reads
+  Uml ..> Config : reads limits
+  Mmdc ..> Command : runs mmdc
   Uml ..> RenderError : wraps
   Uml ..> DesignError : raises
   Mmdc ..> RenderError : raises
@@ -1066,7 +1136,8 @@ classDiagram
   %% allow members PR: one method per pull request operation, each a single gh call
   %% layer Workflow: PR, Issue, Commit, Watch
   %% layer Text: Post, Draft
-  %% layer Rules: Words, Gh, Lf
+  %% layer Rules: Words, Gh
+  %% layer Base: Config, Command, Lf
   class Words {
     +findings(text, rules)$ Array
   }
@@ -1074,6 +1145,7 @@ classDiagram
     +lines Array
     +subject() String
     +findings(rules) Array
+    +read(path, folder)$ Commit
     +rules_from(path)$ Array
   }
   class Draft {
@@ -1120,7 +1192,9 @@ classDiagram
   Draft ..> Words : checks
   Draft ..> Lf : stores LF
   Post *-- Draft : body
-  Gh ..> Lf : sends LF
+  Gh ..> Command : runs gh
+  Commit ..> Config : reads settings
+  Draft ..> Config : reads settings
   PR ..> Post : opens
   Issue ..> Post : files
   PR ..> Draft : sends clean
@@ -1162,7 +1236,7 @@ sequenceDiagram
   participant Disk
   Script->>Text: edit(path) { |file| ... }
   Text->>Disk: binread, UTF-8
-  Text->>Text: refuse CR
+  Text->>Text: refuse CR, or keep CRLF as the setting says
   Text->>Buffer: new(path, text)
   Text->>Script: yield buffer
   Script->>Buffer: replace / replace_line / insert_* / delete
@@ -1170,7 +1244,7 @@ sequenceDiagram
   Script-->>Text: block returns
 alt text changed
   Text->>Transaction: commit(changed texts, check)
-  Transaction->>Disk: binwrite each copy (LF)
+  Transaction->>Disk: binwrite each copy, with the newlines of its file
   Transaction->>Transaction: check copies, else raise EditError
   Transaction->>Disk: rename originals to backups, copies into place
   alt a rename fails

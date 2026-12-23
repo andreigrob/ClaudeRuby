@@ -97,6 +97,32 @@ class SyncTest < Minitest::Test
     assert_equal ["a.md"], sync(gh: FakeGh.new("PUBLIC"))
   end
 
+  def with_password_in_the_address
+    git("remote", "set-url", "backup", "https://user:#{SECRET}@127.0.0.1:1/o/r.git")
+    write("a.md", "two\n")
+  end
+
+  def test_a_refusal_does_not_print_the_password_of_the_address
+    with_password_in_the_address
+    message = assert_refused("https://127.0.0.1:1/o/r.git is public", checks: [:private], gh: FakeGh.new("PUBLIC"))
+    refute_includes message, SECRET
+  end
+
+  def test_a_failed_check_does_not_print_the_password_of_the_address
+    with_password_in_the_address
+    gh = ClaudeRuby::Gh.new([RbConfig.ruby, "-e", "abort ARGV.join(' ')", "--"])
+    error = assert_raises(ClaudeRuby::Gh::Error) { sync(checks: [:private], gh:) }
+    assert_includes error.message, "127.0.0.1"
+    refute_includes error.message, SECRET
+  end
+
+  def test_a_failed_push_does_not_print_the_password_of_the_address
+    with_password_in_the_address
+    error = assert_raises(ClaudeRuby::Command::Failure) { sync(checks: []) }
+    assert_includes error.message, "127.0.0.1"
+    refute_includes error.message, SECRET
+  end
+
   def test_the_next_run_sends_a_commit_that_could_not_be_pushed
     moved = "#{@remote}.moved"
     File.rename(@remote, moved)

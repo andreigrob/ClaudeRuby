@@ -10,10 +10,13 @@ module ClaudeRuby
       LIMITS = { members: 7, dependencies: 4 }.freeze #: Hash[Symbol, Integer]
       STRUCTURAL_KINDS = %i[inheritance realization].freeze #: Array[Symbol]
 
-      # O(V + E) time and space.
-      #: (Diagram diagram) -> Array[String]
-      def self.findings(diagram)
-        cycle_findings(diagram) + layer_findings(diagram) + member_findings(diagram) + dependency_findings(diagram) +
+      # `limits` replaces the named LIMITS. O(V + E) time and space.
+      #: (Diagram diagram, ?Hash[Symbol, Integer] limits) -> Array[String]
+      def self.findings(diagram, limits = {})
+        Config.choice(limits.keys, LIMITS.keys, "diagram limit")
+        most = LIMITS.merge(limits)
+        cycle_findings(diagram) + layer_findings(diagram) + member_findings(diagram, most.fetch(:members)) +
+          dependency_findings(diagram, most.fetch(:dependencies)) +
           duplicate_findings(diagram)
       end
 
@@ -58,25 +61,25 @@ module ClaudeRuby
         [rank, duplicates]
       end
 
-      #: (Diagram diagram) -> Array[String]
-      def self.member_findings(diagram)
+      #: (Diagram diagram, ?Integer limit) -> Array[String]
+      def self.member_findings(diagram, limit = LIMITS.fetch(:members))
         diagram.members.filter_map do |type, signatures|
           count = signatures.size
-          next if count <= LIMITS.fetch(:members) || diagram.allowed?(:members, type)
+          next if count <= limit || diagram.allowed?(:members, type)
 
-          "#{type} has #{count} public members (limit #{LIMITS.fetch(:members)})"
+          "#{type} has #{count} public members (limit #{limit})"
         end
       end
 
       # Inheritance and interface realization are not counted: a type may extend and implement freely.
-      #: (Diagram diagram) -> Array[String]
-      def self.dependency_findings(diagram)
+      #: (Diagram diagram, ?Integer limit) -> Array[String]
+      def self.dependency_findings(diagram, limit = LIMITS.fetch(:dependencies))
         targets = Hash.new { |hash, type| hash[type] = [] }
         diagram.edges.each { |edge| targets[edge.from] |= [edge.to] unless STRUCTURAL_KINDS.include?(edge.kind) }
         targets.filter_map do |type, dependencies|
-          next if dependencies.size <= LIMITS.fetch(:dependencies) || diagram.allowed?(:dependencies, type)
+          next if dependencies.size <= limit || diagram.allowed?(:dependencies, type)
 
-          "#{type} depends on #{dependencies.size} types (limit #{LIMITS.fetch(:dependencies)})"
+          "#{type} depends on #{dependencies.size} types (limit #{limit})"
         end
       end
 

@@ -7,5 +7,9 @@ module ClaudeRuby
     def self.from(path)
       path.to_s.sub(DRIVE_PREFIX) { "#{Regexp.last_match(1).to_s.upcase}:" }
     end
+
+    # The file that a path names, through every link; the path itself when there is no such file.
+    #: (String path) -> String
+    def self.target(path) = File.exist?(path) ? File.realpath(path) : path
   end
 end

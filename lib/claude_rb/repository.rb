@@ -13,6 +13,7 @@ module ClaudeRuby
       "CHERRY_PICK_HEAD" => "cherry-pick", "REVERT_HEAD" => "revert"
     }.freeze #: Hash[String, String]
     HUNK = /\A@@ -\S+ \+(\d+)(?:,(\d+))? @@/ #: Regexp
+    CREDENTIALS = %r{(?<=://)[^/]*@} #: Regexp
     PATCH = %w[-p -U0 --inter-hunk-context=0 --no-color --no-ext-diff --no-textconv --no-renames --src-prefix= --dst-prefix=].freeze #: Array[String]
 
     # Raises Error, and changes nothing, when the folder is not ready to be committed and pushed.
@@ -60,9 +61,9 @@ module ClaudeRuby
       end
     end
 
-    # The addresses that a push goes to.
+    # The addresses that a push goes to, without the user name and password that an address can hold.
     #: () -> Array[String]
-    def remote_urls = git("remote", "get-url", "--push", "--all", remote).split("\n")
+    def remote_urls = git("remote", "get-url", "--push", "--all", remote).split("\n").map { |url| url.sub(CREDENTIALS, "") }
 
     private
 

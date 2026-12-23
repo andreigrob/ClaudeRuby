@@ -1,5 +1,5 @@
-require "open3"
 require "tmpdir"
+require_relative "../command"
 require_relative "../text"
 
 module ClaudeRuby
@@ -16,8 +16,8 @@ module ClaudeRuby
         Dir.mktmpdir do |dir|
           input = File.join(dir, "diagram.mmd")
           ClaudeRuby::Text.write(input, source)
-          output, status = Open3.capture2e(command!, *arguments(input, File.join(dir, "diagram.svg")))
-          raise RenderError, error_text(output) unless status.success?
+          output, status = Command.combined(command!, *arguments(input, File.join(dir, "diagram.svg")))
+          raise RenderError, error_text(output) unless status == 0
         end
       end
 

@@ -11,13 +11,13 @@ module ClaudeRuby
 
     COMMANDS = {
       "commit-msg" => Subcommand.new("FILE", "checks a commit message, for use as a git commit-msg hook", lambda do |path, err|
-        findings = Commit.new(Text.read(path)).findings(Commit.rules_from(".claude_rb.yml"))
+        findings = Commit.read(path).findings
         findings.each { |finding| err.puts "commit message, #{finding}" }
         findings.empty? ? 0 : 1
       end),
       "create" => Subcommand.new("PATH", "writes standard input to a new file, in LF; fails if it exists",
                                  ->(path, _err) { Text.create(path, Text.stdin) && 0 }),
-      "script" => Subcommand.new("PROJECT/PURPOSE", "saves standard input as a new time-stamped script under $CLAUDE_RB_SCRIPTS and prints its path",
+      "script" => Subcommand.new("PROJECT/PURPOSE", "saves standard input as a new time-stamped script under $CLAUDE_RB_SCRIPTS, or scripts/ without it, and prints its path",
                                  lambda do |target, _err|
                                    path = Scripts.save(target, Text.stdin)
                                    $stdout.binmode
@@ -31,7 +31,7 @@ module ClaudeRuby
     }.freeze #: Hash[String, Subcommand]
 
     # The refusals that a user can act on; any other error is a defect and keeps its backtrace.
-    REFUSALS = [ArgumentError, EditError, Command::Error, Gh::Error, Repository::Error, Sync::Error].freeze #: Array[singleton(StandardError)]
+    REFUSALS = [ArgumentError, EditError, Command::Error, Gh::Error, Repository::Error, Sync::Error, SystemCallError].freeze #: Array[singleton(StandardError)]
 
     # Runs one subcommand and returns its exit status; a wrong call prints the usage and returns 2, and a
     # refused one prints its reason on one line and returns 1.
@@ -43,9 +43,13 @@ module ClaudeRuby
 
       subcommand.action.call(argument, err)
     rescue *REFUSALS => error
-      err.puts "claude_rb #{name}: #{error.message.split("\n").map(&:strip).join(" ")}"
+      err.puts "claude_rb #{name}: #{one_line(error.message)}"
       1
     end
+
+    # Drops the name of the system function that Ruby adds to a file error (" @ rb_sysopen - ").
+    #: (String message) -> String
+    def self.one_line(message) = message.sub(/ @ \w+ - /, ": ").split("\n").map(&:strip).join(" ")
 
     #: (_Output err) -> Integer
     def self.usage(err)
@@ -54,6 +58,6 @@ module ClaudeRuby
       2
     end
 
-    private_class_method :usage
+    private_class_method :usage, :one_line
   end
 end

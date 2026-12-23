@@ -1,4 +1,5 @@
 require_relative "text"
+require_relative "config"
 require_relative "uml/errors"
 require_relative "uml/mmdc"
 require_relative "uml/diagram"
@@ -32,13 +33,14 @@ module ClaudeRuby
     end
 
     # Renders every diagram, then reviews every class diagram. Returns how many diagrams were checked.
-    # Raises DesignError with every finding, by file and diagram number.
-    #: (Array[String] paths, ?renderer: _Renderer) -> Integer
-    def self.check(paths, renderer: Mmdc)
+    # Raises DesignError with every finding, by file and diagram number. `limits` (members, dependencies) wins
+    # over the section `uml:` in the `.claude_rb.yml` of each file, which wins over Review::LIMITS.
+    #: (Array[String] paths, ?renderer: _Renderer, ?limits: Hash[Symbol, Integer]) -> Integer
+    def self.check(paths, renderer: Mmdc, limits: {})
       findings = [] #: Array[String]
       count = each_diagram(paths) do |path, number, source|
         render(path, number, source, renderer)
-        findings.concat(review(source).map { |finding| "#{path}, diagram #{number}: #{finding}" })
+        findings.concat(review(source, limits: limits_for(path).merge(limits)).map { |finding| "#{path}, diagram #{number}: #{finding}" })
       end
       raise DesignError, findings.join("\n") unless findings.empty?
 
@@ -47,13 +49,17 @@ module ClaudeRuby
 
     # The findings of one diagram: labels that render as links, for every diagram, and the design
     # review, for class diagrams.
-    #: (String source) -> Array[String]
-    def self.review(source)
+    #: (String source, ?limits: Hash[Symbol, Integer]) -> Array[String]
+    def self.review(source, limits: {})
       labels = Labels.findings(source)
       return labels unless Diagram.class_diagram?(source)
 
-      labels + Review.findings(Diagram.parse(source))
+      labels + Review.findings(Diagram.parse(source), limits)
     end
+
+    #: (String path) -> Hash[Symbol, Integer]
+    def self.limits_for(path) = Config.for(path, "uml").transform_keys(&:to_sym)
+    private_class_method :limits_for
 
     #: (Array[String] paths) { (String, Integer, String) -> void } -> Integer
     def self.each_diagram(paths)

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.12.0
+
+- `.claude_rb.yml` sets more defaults: `commit: types` and `commit: subject_limit`, `draft: rules`, `text: crlf`, and `uml: members` and `uml: dependencies`. Every default stays as it was, and an argument of a call wins over the file.
+- `Text.edit(path, crlf: :keep)`, or `text: crlf: keep`, edits a CRLF file and keeps its newlines. A file that mixes newlines is refused.
+- The nearest `.claude_rb.yml` counts, from the folder of the file upwards. Before, `commit-msg` and `sync` read only the file in their own folder. A section, setting or value that does not exist raises `ArgumentError` with the valid ones.
+- `claude_rb script` saves under `scripts/` in the current folder when `CLAUDE_RB_SCRIPTS` is not set, instead of refusing.
+- `Watch` uses the GitHub host in `GH_HOST`, as `gh` does.
+- `Command.combined` returns the output and error output of a program in one text, with its exit status. `Command::Missing` is raised for a program that is not installed, also by `Dotnet`, instead of `Errno::ENOENT`; `Command::Failure` has the exit status.
+- `claude_rb` reports a file error, such as a missing file, on one line instead of a backtrace.
+- `Text.edit`, `Text.write` and `Mutant.run` keep the mode of a file, so an executable script stays executable, and change the file behind a symbolic link instead of replacing the link.
+- The `private` check of `claude_rb sync` names an address without its user name and password.
+- `commit-msg` accepts the subjects that Git writes, such as `Merge branch` and `fixup!`, and skips the diff of `git commit --verbose`.
+- `Dotnet.build` and `Dotnet.test` take `configuration:`; the default stays `Release`.
+
 ## 0.11.0
 
 - `claude_rb sync FOLDER` and `Sync.new(folder).run` commit what changed in a Git repository and push it to the upstream of its branch, never forced. A commit that could not be pushed goes out with the next run.

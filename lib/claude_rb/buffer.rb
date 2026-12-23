@@ -6,11 +6,17 @@ module ClaudeRuby
 
     attr_reader :text #: String
 
-    #: (String path, String text) -> void
-    def initialize(path, text)
+    # `text` has LF newlines; `newline` is the one of the file.
+    #: (String path, String text, ?newline: String) -> void
+    def initialize(path, text, newline: "\n")
       @path = path
       @text = text.dup
+      @newline = newline
     end
+
+    # The text with the newlines of the file.
+    #: () -> String
+    def content = @newline == "\n" ? text : text.gsub("\n", @newline)
 
     # Replaces each match of anchor (String or Regexp) with replacement, used literally,
     # or with the block's result; the block gets the MatchData.

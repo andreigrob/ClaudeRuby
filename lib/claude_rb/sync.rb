@@ -6,7 +6,7 @@ require_relative "sync/secret_check"
 
 module ClaudeRuby
   # Commits what changed in a Git repository and pushes it, when every chosen check passes. The settings
-  # `message` and `checks` come from the call, from `sync:` in the repository's `.claude_rb.yml`, or from the
+  # `message` and `checks` come from the call, from `sync:` in `.claude_rb.yml`, or from the
   # defaults, in this order.
   class Sync
     # Raised when a check refuses the changes; the message lists every finding.
@@ -23,10 +23,11 @@ module ClaudeRuby
     # In the message, {files} stands for the path of the changed file, or for their number.
     #: (String folder, ?message: String?, ?checks: Array[Symbol]?, ?gh: Gh) -> void
     def initialize(folder, message: nil, checks: nil, gh: Gh.new)
-      settings = Config.section(File.join(folder, Config::FILE), "sync")
+      settings = Config.for(folder, "sync")
       @folder = folder
       @message = (message || settings["message"] || DEFAULT_MESSAGE).to_s #: String
       @checks = build(Array(checks || settings["checks"] || DEFAULT_CHECKS), gh) #: Array[_SyncCheck]
+      @subject_limit = Config.for(folder, "commit")["subject_limit"] || Commit::SUBJECT_LIMIT #: Integer
     end
 
     # Commits and pushes, and returns the committed paths. A commit that an earlier run could not push is sent
@@ -47,9 +48,7 @@ module ClaudeRuby
 
     #: (Array[untyped] names, Gh gh) -> Array[_SyncCheck]
     def build(names, gh)
-      names.map do |name|
-        CHECKS.fetch(name.to_sym) { raise ArgumentError, "Unknown sync check #{name}; use one of #{CHECKS.keys.join(', ')}." }.call(gh)
-      end
+      Config.choice(names, CHECKS.keys, "sync check").map { |name| CHECKS.fetch(name).call(gh) }
     end
 
     #: (Repository repository) -> void
@@ -66,7 +65,7 @@ module ClaudeRuby
     def commit_message(paths)
       count = "#{paths.size} #{paths.one? ? 'file' : 'files'}"
       named = fill(paths.first.to_s)
-      subject = paths.one? && named.lines.first.to_s.chomp.size <= Commit::SUBJECT_LIMIT ? named : fill(count)
+      subject = paths.one? && named.lines.first.to_s.chomp.size <= @subject_limit ? named : fill(count)
       "#{subject}\n\n#{paths.join("\n")}\n"
     end
 

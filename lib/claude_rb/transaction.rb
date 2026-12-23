@@ -1,10 +1,11 @@
 require "fileutils"
 require_relative "errors"
-require_relative "lf"
+require_relative "path"
 
 module ClaudeRuby
   # Replaces a group of files only when every new text is in a copy and the copies pass a check, so a
   # failure changes no file. Each copy and backup is a sibling of its file, so a rename stays on one volume.
+  # A file keeps its mode, and a link stays a link: the file it names is replaced.
   # O(n) time in the total size of the texts.
   class Transaction
     # texts maps each path to its new text; check gets {path => copy} and returns true when the copies
@@ -31,7 +32,10 @@ module ClaudeRuby
     #: (String path, String text) -> String
     def write_copy(path, text)
       FileUtils.mkdir_p(File.dirname(path))
-      sibling(path, "tmp").tap { |copy| File.binwrite(copy, Lf.lf(text)) }
+      sibling(path, "tmp").tap do |copy|
+        File.binwrite(copy, text)
+        File.chmod(File.stat(path).mode, copy) if File.exist?(path)
+      end
     end
 
     #: (Hash[String, String] copies) -> void
@@ -51,7 +55,8 @@ module ClaudeRuby
     def replace(copies)
       moved = [] #: Array[[String, String?]]
       begin
-        copies.each do |path, copy|
+        copies.each do |name, copy|
+          path = Path.target(name)
           backup = File.exist?(path) ? sibling(path, "bak") : nil
           @renamer.call(path, backup) if backup
           moved << [path, backup]
@@ -72,7 +77,10 @@ module ClaudeRuby
     end
 
     #: (String path, String kind) -> String
-    def sibling(path, kind) = File.join(File.dirname(path), ".#{File.basename(path)}.claude_rb-#{Process.pid}.#{kind}")
+    def sibling(path, kind)
+      folder, name = File.split(Path.target(path))
+      File.join(folder, ".#{name}.claude_rb-#{Process.pid}.#{kind}")
+    end
 
     #: (String path) -> void
     def remove(path)

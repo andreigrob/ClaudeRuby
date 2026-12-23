@@ -1,6 +1,5 @@
 require "json"
-require "open3"
-require_relative "lf"
+require_relative "command"
 
 module ClaudeRuby
   # The one boundary to the GitHub CLI (`gh`). Tests pass an object with the same `run` method.
@@ -22,16 +21,14 @@ module ClaudeRuby
       @command = command
     end
 
-    # Runs gh and returns its standard output; `input` goes to its standard input with LF newlines
-    # (Open3 writes it in binary mode, so Windows adds no CR).
+    # Runs gh and returns its standard output; `input` goes to its standard input with LF newlines.
     # Raises Error with the command and gh's message when gh fails.
     #: (*String args, ?input: String?) -> String
     def run(*args, input: nil)
-      output, error, status = Open3.capture3(*@command, *args, stdin_data: Lf.lf(input.to_s))
-      raise Error.new("gh #{args.join(' ')} failed: #{error.strip}", status: status.exitstatus) unless status.success?
-
-      output
-    rescue Errno::ENOENT
+      Command.bytes(*@command, *args, input: input.to_s).force_encoding(Encoding::UTF_8)
+    rescue Command::Failure => error
+      raise Error.new("gh #{args.join(' ')} failed: #{error.reason}", status: error.status)
+    rescue Command::Missing
       raise Error, "gh was not found; install the GitHub CLI from https://cli.github.com, and run gh auth login."
     end
 
