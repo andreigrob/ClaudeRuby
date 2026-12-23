@@ -5,6 +5,6 @@ D = Steep::Diagnostic
 target :lib do
   check "lib", inline: true
   signature "sig"
-  library "date", "fileutils", "json", "open3", "psych", "stringio", "time", "tmpdir", "yaml"
+  library "date", "digest", "fileutils", "json", "open3", "psych", "stringio", "time", "tmpdir", "yaml"
   configure_code_diagnostics(D::Ruby.default)
 end

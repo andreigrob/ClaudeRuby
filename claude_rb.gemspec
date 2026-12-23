@@ -23,6 +23,7 @@ Gem::Specification.new do |spec|
 
   # The libraries lib/ requires, at the versions it is tested with, not Ruby's default copies.
   spec.add_dependency "date", ">= 3.7"
+  spec.add_dependency "digest", "~> 3.3"
   spec.add_dependency "fileutils", "~> 1.8", ">= 1.8.2"
   spec.add_dependency "json", "~> 3.3"
   spec.add_dependency "psych", "~> 5.5"

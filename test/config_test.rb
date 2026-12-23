@@ -10,7 +10,7 @@ class ConfigTest < Minitest::Test
     "commit" => { "rules" => ClaudeRuby::Commit::DEFAULT_RULES, "types" => [], "subject_limit" => ClaudeRuby::Commit::SUBJECT_LIMIT },
     "draft" => { "rules" => ClaudeRuby::Words::RULES.keys },
     "sync" => { "message" => ClaudeRuby::Sync::DEFAULT_MESSAGE, "checks" => ClaudeRuby::Sync::DEFAULT_CHECKS },
-    "text" => { "crlf" => Config::CRLF_MODES.first },
+    "text" => { "crlf" => Config::CRLF_MODES.first, "lock_timeout" => ClaudeRuby::FileLock::TIMEOUT },
     "uml" => ClaudeRuby::Uml::Review::LIMITS.transform_keys(&:to_s)
   }.freeze
 

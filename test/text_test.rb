@@ -1,8 +1,11 @@
 require "minitest/autorun"
 require "tmpdir"
 require "claude_rb"
+require_relative "stand_in"
 
 class TextTest < Minitest::Test
+  include StandIn
+
   Text = ClaudeRuby::Text
   EditError = ClaudeRuby::EditError
 
@@ -151,13 +154,144 @@ end
     calls = 0
     renamer = lambda do |from, to|
       calls += 1
-      raise Errno::EACCES, to if calls == 4 # the move of the second copy into place
+      raise Errno::EACCES, to if calls == 2 # the move of the second copy into place
 
       File.rename(from, to)
     end
     texts = { a => "1\n", b => "2\n" }
     assert_raises(Errno::EACCES) { ClaudeRuby::Transaction.new(texts, renamer:).commit }
     assert [a, b].all? { |path| File.exist?(path) }, "a failed rename must restore every original"
+    assert_equal ["one\n", "two\n"], [bytes(a), bytes(b)]
+    assert_empty leftovers
+  end
+
+  def two_files = [file_with("one\n", "a.txt"), file_with("two\n", "b.txt")]
+
+  # A renamer that raises the error at each numbered call.
+  def failing_renamer(errors)
+    calls = 0
+    lambda do |from, to|
+      calls += 1
+      raise errors[calls] if errors.key?(calls)
+
+      File.rename(from, to)
+    end
+  end
+
+  def test_an_interrupt_between_two_moves_restores_the_first_file
+    a, b = two_files
+    assert_raises(Interrupt) { ClaudeRuby::Transaction.new({ a => "1\n", b => "2\n" }, renamer: failing_renamer(2 => Interrupt)).commit }
+    assert_equal ["one\n", "two\n"], [bytes(a), bytes(b)]
+    assert_empty leftovers
+  end
+
+  # Ctrl-C can arrive after the system moved a file and before Ruby goes on.
+  def test_an_interrupt_just_after_a_move_leaves_a_whole_group
+    a, b = two_files
+    { 1 => ["one\n", "two\n"], 2 => ["1\n", "2\n"] }.each do |call, expected|
+      calls = 0
+      renamer = ->(from, to) { File.rename(from, to) && (calls += 1) == call && raise(Interrupt) }
+      assert_raises(Interrupt) { ClaudeRuby::Transaction.new({ a => "1\n", b => "2\n" }, renamer:).commit }
+      assert_equal expected, [bytes(a), bytes(b)], "after move #{call}"
+      assert_empty leftovers
+    end
+  end
+
+  def test_an_original_that_cannot_be_restored_is_kept_and_named
+    a, b = two_files
+    renamer = failing_renamer(2 => Errno::EACCES, 3 => Errno::EACCES)
+    error = assert_raises(EditError) { ClaudeRuby::Transaction.new({ a => "1\n", b => "2\n" }, renamer:).commit }
+    assert_equal 1, leftovers.size, "only the original of the first file"
+    assert_includes error.message, leftovers.first
+    assert_equal "one\n", bytes(File.join(@dir, leftovers.first))
+  end
+
+  # Such as a log that `tail -f` shows: the file cannot be replaced in one step on Windows, but it can be renamed.
+  def test_a_file_that_a_program_holds_open_is_replaced
+    path = file_with("one\n")
+    File.open(path, File::RDONLY | File::BINARY | File::SHARE_DELETE) do
+      Text.edit(path) { |file| file.replace("one", "1") }
+      assert_equal "1\n", bytes(path)
+    end
+    assert_empty leftovers
+  end
+
+  # Runs the block with File.rename replaced: it gets the number of the call, the names, and the real rename.
+  def with_rename(replacement, &block)
+    real = File.method(:rename)
+    calls = 0
+    with_method(File, :rename, ->(from, to) { replacement.call(calls += 1, from, to, real) }, &block)
+  end
+
+  # Fails the first renames for longer than the retry, so that the file is moved aside, then those that match.
+  def refuse(pattern)
+    aside = false
+    lambda do |_call, from, to, real|
+      aside ||= to.end_with?(".old")
+      raise Errno::EACCES, to if !aside || pattern.match?("#{File.extname(from)} to #{File.extname(to)}")
+
+      real.call(from, to)
+    end
+  end
+
+  def test_an_original_that_was_moved_aside_is_put_back_or_named
+    path = file_with("one\n")
+    change = -> { Text.edit(path) { |file| file.replace("one", "1") } }
+    with_rename(refuse(/\.tmp to/)) { assert_raises(Errno::EACCES, &change) }
+    assert_equal "one\n", bytes(path)
+    assert_empty leftovers
+    error = with_rename(refuse(/\.tmp to|\.old to/)) { assert_raises(EditError, &change) }
+    assert_includes error.message, leftovers.first
+    assert_equal "one\n", bytes(File.join(@dir, leftovers.first))
+  end
+
+  def test_a_copy_that_cannot_be_deleted_does_not_fail_the_edit
+    path = file_with("one\n")
+    held = nil
+    hold = lambda do |_call, from, to, real|
+      raise Errno::EACCES, to if held.nil? && !to.end_with?(".old")
+
+      real.call(from, to).tap { held ||= File.open(to, "rb") if to.end_with?(".old") }
+    end
+    with_rename(hold) { Text.edit(path) { |file| file.replace("one", "1") } }
+    assert_equal "1\n", bytes(path)
+  ensure
+    held&.close
+  end
+
+  def test_a_refused_replace_keeps_the_mode
+    path = file_with("one\n")
+    File.chmod(0o444, path)
+    before = File.stat(path).mode
+    File.open(path, "rb") do
+      Text.edit(path) { |file| file.replace("one", "1") }
+    rescue Errno::EACCES
+      assert_equal "one\n", bytes(path)
+    end
+    assert_equal before.to_s(8), File.stat(path).mode.to_s(8)
+  ensure
+    File.chmod(0o644, path)
+  end
+
+  def test_a_file_with_a_long_name_can_be_edited
+    path = file_with("one\n", "n" * 230)
+    Text.edit(path) { |file| file.replace("one", "1") }
+    assert_equal "1\n", bytes(path)
+  end
+
+  def test_write_does_not_read_a_file_it_does_not_know
+    path = file_with("one\n")
+    reads = []
+    trace = TracePoint.new(:c_call) { |call| reads << call.method_id if call.method_id == :binread }
+    trace.enable { Text.write(path, "1\n") }
+    assert_empty reads, "an unreadable file must be replaceable"
+  end
+
+  def test_a_failed_backup_leaves_no_file_behind
+    a, b = two_files
+    missing = File.join(@dir, "folder.txt")
+    Dir.mkdir(missing)
+    assert_raises(SystemCallError) { ClaudeRuby::Transaction.new({ a => "1\n", missing => "2\n", b => "3\n" }).commit }
     assert_equal ["one\n", "two\n"], [bytes(a), bytes(b)]
     assert_empty leftovers
   end
@@ -267,6 +401,13 @@ end
     path = File.join(@dir, "c.md")
     Text.write(path, "a\r\nb\r\n")
     assert_equal "a\nb\n", bytes(path)
+  end
+
+  def test_write_keeps_crlf_when_asked
+    path = File.join(@dir, "c.txt")
+    Text.write(path, "a\r\nb\r\n", crlf: :keep)
+    assert_equal "a\r\nb\r\n", bytes(path)
+    assert_raises(ArgumentError) { Text.write(path, "a\n", crlf: :convert) }
   end
 
   def test_byte_order_mark_is_kept

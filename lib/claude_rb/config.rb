@@ -22,7 +22,7 @@ module ClaudeRuby
       "commit" => { "rules" => :names, "types" => :names, "subject_limit" => :limit },
       "draft" => { "rules" => :names },
       "sync" => { "message" => :text, "checks" => :names },
-      "text" => { "crlf" => :crlf },
+      "text" => { "crlf" => :crlf, "lock_timeout" => :limit },
       "uml" => { "members" => :limit, "dependencies" => :limit }
     }.freeze #: Hash[String, Hash[String, Symbol]]
 

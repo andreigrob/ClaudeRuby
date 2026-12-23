@@ -18,7 +18,7 @@ puts ClaudeRuby::Draft.read("pr-body.md").findings # first person, attribution l
 
 | Part | What it does |
 |---|---|
-| `Text`, `Buffer` | Edits a file with exact anchors and literal replacements, never converts the newlines of a file, and writes all changes at once or none. |
+| `Text`, `Buffer` | Edits a file with exact anchors and literal replacements, never converts the newlines of a file, writes all changes at once or none, and keeps the changes that other programs make at the same time. |
 | `Command`, `Diff` | Runs a program and returns its output as LF text, and compares two texts line by line. |
 | `Scripts` | `claude_rb script PROJECT/PURPOSE` keeps every script that ran, under a time-stamped name. |
 | `Uml` | Renders Mermaid diagrams with the Mermaid CLI, and reviews class diagrams: cycles, layers, duplicate methods, size limits. |
@@ -56,6 +56,12 @@ Buffer#delete: (String | Regexp anchor, ?count: Integer) -> String
 - `Buffer#replace_line`: Replaces each whole line whose text, without leading and trailing blanks, equals line.
 - `Buffer#insert_before_line`: Inserts addition as whole lines before each line that matches as in replace_line, with that line's indentation.
 - `Buffer#insert_after_line`: Inserts addition as whole lines after each line that matches as in replace_line, with that line's indentation.
+
+### Busy
+
+```rbs
+Busy.retry: [T] () { () -> T } -> T
+```
 
 ### Cli
 
@@ -156,6 +162,14 @@ Draft::Post.read: (String path, ?rules: Array[Symbol]) -> Post
 
 - `Draft::Post.read`: Reads a file whose first line is the title (a leading "# " or "Title: " is dropped) and whose next non-blank line starts the body.
 
+### FileLock
+
+```rbs
+FileLock.hold: [T] (Array[String] paths) { () -> T } -> T
+```
+
+- `FileLock.hold`: Waits for every file, yields, and returns the block's value.
+
 ### Gh
 
 ```rbs
@@ -216,9 +230,28 @@ PR#resolve: (Thread thread) -> String
 ```rbs
 Path.from: (_ToS) -> String
 Path.target: (String path) -> String
+Path.bytes: (String path) -> String?
+Path.identity: (String path) -> String
+Path.same?: (String path, String other) -> bool
 ```
 
-- `Path.target`: The file that a path names, through every link; the path itself when there is no such file.
+- `Path.target`: The file that a path names, through every link and by its full name; the path itself when there is no such file.
+- `Path.bytes`: The bytes of the file, or nil when there is no such file.
+- `Path.identity`: A name that every path to a file gives: the number of its folder on the disk, and its name there in lower case.
+- `Path.same?`: Whether two paths name one file; two paths without a file are the same only when they are equal.
+
+### ReadLog
+
+```rbs
+ReadLog.read: (String path, String bytes) -> void
+ReadLog.read_part: (String path, String bytes) -> void
+ReadLog.seen: (String path) -> Integer?
+ReadLog.digest: (String bytes) -> Integer
+```
+
+- `ReadLog.read`: O(n) time in the size of the bytes.
+- `ReadLog.read_part`: Records a read of some lines, which does not make an older read of the whole file current.
+- `ReadLog.seen`: The digest of what was read of the file, through this path or another one; nil when it was not read.
 
 ### Repository
 
@@ -295,23 +328,30 @@ Text.read: (String path) -> String
 Text.edit: (String path, ?check: _Check?, ?crlf: Symbol?) { (Buffer) -> void } -> void
 Text.edit_all: (*String | Array[String] paths, ?check: _Check?, ?crlf: Symbol?) { (Hash[String, Buffer]) -> void } -> void
 Text.create: (String path, String text) -> void
-Text.write: (String path, String text) -> void
+Text.write: (String path, String text, ?crlf: Symbol?) -> void
 Text.lf!: (*String | Array[String] paths) -> void
 Text.stdin: (?IO | StringIO input) -> String
 Text.lines: (String path, Range[Integer] range) -> String
 ```
 
+- `Text.read`: The text of the file.
 - `Text.edit`: Yields a Buffer for one file; see edit_all.
 - `Text.edit_all`: Yields {path => Buffer} for a group of files.
+- `Text.create`: Creates a file; of several programs that create it at once, one succeeds.
+- `Text.write`: Creates or replaces the whole file, in LF; crlf: :keep writes the newlines of the text as they are.
 - `Text.stdin`: The text sent to standard input, read as bytes, in UTF-8, with CRLF turned into LF, so a heredoc can carry text into a script without a temporary file.
 - `Text.lines`: Lines `range` of the file, counted from 1, with their newlines; an endless range reads to the end.
 
 ### Transaction
 
 ```rbs
+Transaction.move: (String from, String to) -> void
+Transaction.clean_up: (String path) -> void
 Transaction#commit: () -> void
 ```
 
+- `Transaction.move`: Renames a file over another one.
+- `Transaction.clean_up`: Deletes a file of this class.
 - `Transaction#commit`: Writes the copies, checks them, then moves every copy into place, or restores every original.
 
 ### Uml

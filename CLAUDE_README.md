@@ -1,6 +1,6 @@
 # ClaudeRuby guide
 
-The guide for writing Ruby scripts and editing files with the `claude_rb` gem (module `ClaudeRuby`). Load it with `require "claude_rb"` or `ruby -rclaude_rb`, once the gem is installed (`gem install claude_rb`) and on the gem path. The install brings its runtime dependencies (date, fileutils, json, psych, time and tmpdir) at the versions the gem is tested with.
+The guide for writing Ruby scripts and editing files with the `claude_rb` gem (module `ClaudeRuby`). Load it with `require "claude_rb"` or `ruby -rclaude_rb`, once the gem is installed (`gem install claude_rb`) and on the gem path. The install brings its runtime dependencies (date, digest, fileutils, json, psych, time and tmpdir) at the versions the gem is tested with.
 
 ## Using Ruby
 
@@ -167,6 +167,7 @@ sync:
   message: "docs: update {files}"
 text:
   crlf: keep
+  lock_timeout: 60
 uml:
   members: 10
   dependencies: 6
@@ -181,6 +182,7 @@ uml:
 | `sync: message` | `Update {files}` | The commit subject; see "Sync". |
 | `sync: checks` | `secrets` | What must pass before a push; see "Sync". |
 | `text: crlf` | `refuse` | An edit of a CRLF file: `refuse`, or `keep` its newlines. |
+| `text: lock_timeout` | `30` | The most seconds that an edit waits for another edit of the same file. |
 | `uml: members` | `7` | The most public members of one type. |
 | `uml: dependencies` | `4` | The most outgoing dependencies of one type. |
 
@@ -190,7 +192,7 @@ A section or setting that does not exist, and a value of another kind, raise `Ar
 
 `ClaudeRuby::Text` edits UTF-8 text files the safe way:
 - it reads and writes bytes (`binread`, `binwrite`), so Windows text mode never adds CR;
-- it turns CRLF in new text into LF. `create` and `write` always write LF, also when `write` replaces a CRLF file;
+- it turns CRLF in new text into LF. `create` and `write` write LF, also when `write` replaces a CRLF file, and `write` with `crlf: :keep` writes the newlines of the text as they are;
 - every anchor must occur exactly `count:` times (default 1), or `EditError` names the file, the anchor and the count;
 - an anchor is a String or a Regexp; anything else, such as the `nil` from a `text[/pattern/]` that found nothing, raises `ArgumentError` with the file name;
 - replacement text is literal: `\1`, `\\` and `\&` are not expanded;
@@ -198,6 +200,7 @@ A section or setting that does not exist, and a value of another kind, raise `Ar
 - it writes each changed file to a copy next to it, runs the `check:` callable on the copies, and only when every copy passes does it move the copies over the originals; `Text.edit_all` does this for a group of files, so a failed change, a failed check or a failed rename changes no file of the group;
 - an edit never converts the newlines of a file. It refuses to edit a file that contains CR; with the setting `text: crlf: keep`, or `crlf: :keep` in the call, a CRLF file is edited as LF text and written back in CRLF, so only the edited lines change. A file that mixes newlines is always refused;
 - it keeps the mode of a file, such as an executable script, and an edit through a symbolic link changes the file that the link names;
+- programs that edit the same file at the same time do not overwrite each other; see "Several programs at once";
 - it accepts Git Bash paths such as `/c/work/...`.
 
 One edit from Git Bash:
@@ -259,6 +262,34 @@ ClaudeRuby::Text.read("src/app.rb")           # UTF-8 String, bytes as stored
 ClaudeRuby::Text.lf!("a.md", "b.md")          # raises if a file contains CR
 ClaudeRuby::Text.lines("src/app.rb", 10..20)  # lines 10 to 20, counted from 1; 10.. reads to the end
 ClaudeRuby::Text.stdin                        # standard input as UTF-8 text in LF
+```
+
+### Several programs at once
+
+Several scripts, sessions or agents can edit the same file. What each call does with the changes of the others:
+
+| Call | When another program changes the file |
+|---|---|
+| `edit`, `edit_all` | It waits until the other edit is done, then reads the new text, so both changes are kept. |
+| `create` | One program creates the file; the others get `EditError`. |
+| `write` after `read` in one process | `EditError`: the new text comes from an old one. Read the file again, or use `edit`. The last `read` counts; `lines` does not make an older `read` current. The same holds after an `edit` in the process itself. |
+| `write` of a file that the process did not read | The file is replaced, because the text does not depend on it. |
+
+- Change a shared file with `edit`. `write` and `claude_rb write` cannot know that a text from outside the process is old.
+- An edit locks its files from the read to the replace, so keep the block short, and do not run a build or a test in it. It waits for at most 30 seconds (the setting `text: lock_timeout`), then raises `EditError` and changes nothing. A process that ends releases its locks.
+- An editor or another tool does not use the lock. When it changes a file during an edit, the edit raises `EditError`, and no file of the group changes; run the edit again. Such a tool can still overwrite a change of an edit, and a change in the very short time between the comparison and the replace is not seen.
+- Give all files of one change to one `edit_all`. Edits inside each other can take the locks in different orders, and then wait for each other until the time limit.
+- Do not cancel an edit with `Thread#raise` on Windows: Ruby can stop responding when it arrives during a file lock. Use the time limit instead.
+- On Windows, a program can keep the file open. When it lets others rename the file, as most log viewers do, the replace takes about a second longer, and the file is missing for a moment. Otherwise the edit raises `Errno::EACCES` after about a second, and changes nothing.
+- The locks are empty files in the temporary folder of the user, so they hold for the programs of one user on one computer that share this folder.
+
+```ruby
+require "json"
+require "claude_rb"
+
+data = JSON.parse(ClaudeRuby::Text.read("data.json"))
+data["count"] = data["items"].size
+ClaudeRuby::Text.write("data.json", JSON.pretty_generate(data) + "\n") # EditError if the file has changed since the read
 ```
 
 ### Without the library
@@ -455,7 +486,7 @@ ruby "$script" test/App.Tests/App.Tests.csproj "FullyQualifiedName~Parsing"
 
 ## Mutant
 
-`ClaudeRuby::Mutant` proves that a check fails without the code it tests. `Mutant.run(changes) { ... }` applies every `Mutant::Change` (`path`, `from`, `to`) in one all-or-nothing edit, where each `from` must occur exactly once, runs the block, and gives every file its original bytes back, also when the block raises. It returns the block's value.
+`ClaudeRuby::Mutant` proves that a check fails without the code it tests. `Mutant.run(changes) { ... }` applies every `Mutant::Change` (`path`, `from`, `to`) in one all-or-nothing edit, where each `from` must occur exactly once, runs the block, and gives every file its original bytes back, also when the block raises. It returns the block's value. The files are not locked during the block: a file that another program changed meanwhile keeps that change, and `EditError` names it, because the mutant can still be in it.
 
 ```sh
 script=$(claude_rb script demo/prove-checks <<'RUBY'
@@ -508,6 +539,12 @@ Buffer#delete: (String | Regexp anchor, ?count: Integer) -> String
 - `Buffer#replace_line`: Replaces each whole line whose text, without leading and trailing blanks, equals line.
 - `Buffer#insert_before_line`: Inserts addition as whole lines before each line that matches as in replace_line, with that line's indentation.
 - `Buffer#insert_after_line`: Inserts addition as whole lines after each line that matches as in replace_line, with that line's indentation.
+
+### Busy
+
+```rbs
+Busy.retry: [T] () { () -> T } -> T
+```
 
 ### Cli
 
@@ -608,6 +645,14 @@ Draft::Post.read: (String path, ?rules: Array[Symbol]) -> Post
 
 - `Draft::Post.read`: Reads a file whose first line is the title (a leading "# " or "Title: " is dropped) and whose next non-blank line starts the body.
 
+### FileLock
+
+```rbs
+FileLock.hold: [T] (Array[String] paths) { () -> T } -> T
+```
+
+- `FileLock.hold`: Waits for every file, yields, and returns the block's value.
+
 ### Gh
 
 ```rbs
@@ -668,9 +713,28 @@ PR#resolve: (Thread thread) -> String
 ```rbs
 Path.from: (_ToS) -> String
 Path.target: (String path) -> String
+Path.bytes: (String path) -> String?
+Path.identity: (String path) -> String
+Path.same?: (String path, String other) -> bool
 ```
 
-- `Path.target`: The file that a path names, through every link; the path itself when there is no such file.
+- `Path.target`: The file that a path names, through every link and by its full name; the path itself when there is no such file.
+- `Path.bytes`: The bytes of the file, or nil when there is no such file.
+- `Path.identity`: A name that every path to a file gives: the number of its folder on the disk, and its name there in lower case.
+- `Path.same?`: Whether two paths name one file; two paths without a file are the same only when they are equal.
+
+### ReadLog
+
+```rbs
+ReadLog.read: (String path, String bytes) -> void
+ReadLog.read_part: (String path, String bytes) -> void
+ReadLog.seen: (String path) -> Integer?
+ReadLog.digest: (String bytes) -> Integer
+```
+
+- `ReadLog.read`: O(n) time in the size of the bytes.
+- `ReadLog.read_part`: Records a read of some lines, which does not make an older read of the whole file current.
+- `ReadLog.seen`: The digest of what was read of the file, through this path or another one; nil when it was not read.
 
 ### Repository
 
@@ -747,23 +811,30 @@ Text.read: (String path) -> String
 Text.edit: (String path, ?check: _Check?, ?crlf: Symbol?) { (Buffer) -> void } -> void
 Text.edit_all: (*String | Array[String] paths, ?check: _Check?, ?crlf: Symbol?) { (Hash[String, Buffer]) -> void } -> void
 Text.create: (String path, String text) -> void
-Text.write: (String path, String text) -> void
+Text.write: (String path, String text, ?crlf: Symbol?) -> void
 Text.lf!: (*String | Array[String] paths) -> void
 Text.stdin: (?IO | StringIO input) -> String
 Text.lines: (String path, Range[Integer] range) -> String
 ```
 
+- `Text.read`: The text of the file.
 - `Text.edit`: Yields a Buffer for one file; see edit_all.
 - `Text.edit_all`: Yields {path => Buffer} for a group of files.
+- `Text.create`: Creates a file; of several programs that create it at once, one succeeds.
+- `Text.write`: Creates or replaces the whole file, in LF; crlf: :keep writes the newlines of the text as they are.
 - `Text.stdin`: The text sent to standard input, read as bytes, in UTF-8, with CRLF turned into LF, so a heredoc can carry text into a script without a temporary file.
 - `Text.lines`: Lines `range` of the file, counted from 1, with their newlines; an endless range reads to the end.
 
 ### Transaction
 
 ```rbs
+Transaction.move: (String from, String to) -> void
+Transaction.clean_up: (String path) -> void
 Transaction#commit: () -> void
 ```
 
+- `Transaction.move`: Renames a file over another one.
+- `Transaction.clean_up`: Deletes a file of this class.
 - `Transaction#commit`: Writes the copies, checks them, then moves every copy into place, or restores every original.
 
 ### Uml
@@ -898,17 +969,18 @@ Words::Finding#to_s: () -> String
 classDiagram
   %% allow members Buffer: one method per kind of edit, each checking its anchor count
   %% allow members Text: the file facade, one method per file operation
-  %% allow dependencies Text: facade over the buffer, the transaction, the settings, paths, LF and its error
+  %% allow dependencies Text: facade over the buffer, the transaction, the lock, the read log, the settings, paths, LF and its error
   %% layer Facade: Text
-  %% layer Edit: Buffer, Transaction
-  %% layer Settings: Config
+  %% layer Edit: Buffer, Transaction, FileLock
+  %% layer Settings: Config, ReadLog
   %% layer Base: Lf, Path, EditError
+  %% layer System: Busy
   class Text {
     +read(path) String
     +edit(path, check, crlf)
     +edit_all(paths, check, crlf)
     +create(path, text)
-    +write(path, text)
+    +write(path, text, crlf)
     +lf!(paths)
     +stdin() String
     +lines(path, range) String
@@ -933,10 +1005,33 @@ classDiagram
   class Path {
     +from(path) String
     +target(path) String
+    +identity(path) String
+    +bytes(path) String
+  }
+  class FileLock {
+    +hold(paths)$ Object
+  }
+  class ReadLog {
+    +read(path, bytes)$
+    +read_part(path, bytes)$
+    +seen(path)$ Integer
+    +digest(bytes)$ Integer
+  }
+  class Busy {
+    +retry()$ Object
   }
   class EditError
   Text ..> Buffer : yields
   Text ..> Transaction : replaces files
+  Text ..> FileLock : holds the files
+  Text ..> ReadLog : refuses old text
+  Text ..> Busy : reads
+  FileLock ..> Config : reads lock_timeout
+  FileLock ..> Path : names the file
+  FileLock ..> EditError : raises
+  ReadLog ..> Path : names the file
+  Transaction ..> Busy : moves
+  Path ..> Busy : reads bytes
   class Config {
     +for(path, name)$ Hash
     +section(path, name)$ Hash
@@ -958,9 +1053,10 @@ classDiagram
 
 ```mermaid
 classDiagram
+  %% allow dependencies Mutant: restores each file itself, under the lock and only over its own mutant
   %% layer Program: Cli
   %% layer Library: Text, Commit, Diff, Scripts, Usage, Dotnet, Mutant, Signatures
-  %% layer Base: Command, Lf
+  %% layer Base: Command, Lf, FileLock, Transaction, Path, EditError
   class Cli {
     +COMMANDS Hash
     +run(argv, err)$ Integer
@@ -1005,6 +1101,10 @@ classDiagram
   Dotnet ..> Text : writes the log
   Dotnet ..> Command : runs dotnet
   Mutant ..> Text : edits all or nothing
+  Mutant ..> FileLock : holds a file to restore
+  Mutant ..> Transaction : restores the original
+  Mutant ..> Path : converts paths
+  Mutant ..> EditError : names a changed file
   class Signatures {
     +scan(root)$ Array
     +markdown(entries)$ String
@@ -1231,10 +1331,12 @@ sequenceDiagram
 sequenceDiagram
   participant Script
   participant Text
+  participant FileLock
   participant Buffer
   participant Transaction
   participant Disk
   Script->>Text: edit(path) { |file| ... }
+  Text->>FileLock: hold(paths), wait, else raise EditError
   Text->>Disk: binread, UTF-8
   Text->>Text: refuse CR, or keep CRLF as the setting says
   Text->>Buffer: new(path, text)
@@ -1246,12 +1348,14 @@ alt text changed
   Text->>Transaction: commit(changed texts, check)
   Transaction->>Disk: binwrite each copy, with the newlines of its file
   Transaction->>Transaction: check copies, else raise EditError
-  Transaction->>Disk: rename originals to backups, copies into place
+  Transaction->>Disk: compare the files with the bytes read, else raise EditError
+  Transaction->>Disk: copy originals to backups, rename copies into place
   alt a rename fails
     Transaction->>Disk: rename backups back
   end
   Transaction->>Disk: delete backups and copies
 end
+Text->>FileLock: release
 ```
 
 ## Tests
