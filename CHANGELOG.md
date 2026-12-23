@@ -4,10 +4,11 @@
 
 - Programs that edit the same file at the same time no longer overwrite each other. `Text.edit`, `Text.edit_all`, `Text.create` and `Text.write` hold a lock for each file from the read to the replace, and wait for each other for at most `text: lock_timeout` seconds (default 30), then raise `EditError`.
 - An edit raises `EditError` and changes no file when a program that does not use the lock has changed one of its files since the read.
-- `Text.write` raises `EditError` when the process read the file with `Text.read` or `Text.lines` and another program has changed it since. A file that the process did not read is replaced as before.
+- `Text.write` raises `EditError` when the process read the file with `Text.read` or `Text.lines` and it has changed since, also by an edit of the process itself. A file that the process did not read is replaced as before.
 - `Text.write(path, text, crlf: :keep)` writes the newlines of the text as they are.
-- `Mutant.run` keeps a change that another program makes during the block, restores the other files, and raises `EditError` that names the file that still holds the mutant.
-- One rename puts a new text in place, so a reader never finds the file missing. On Windows, a read or a replace that meets an open file is tried again for about a second.
+- `Mutant.run` keeps a change that another program makes during the block, restores the other files, and raises `EditError` that names the changed file, where the mutant can still be.
+- One rename puts a new text in place, so a reader does not find the file missing. On Windows, a read or a replace that meets an open file is tried again for a second; a file that a program still holds open is then replaced as before, when that program lets others rename it.
+- An interrupted edit of a group changes every file or none, and an original that cannot be put back is named with the place of its copy.
 - Depends on digest 3.3.
 
 ## 0.12.0

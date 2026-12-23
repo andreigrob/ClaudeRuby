@@ -232,22 +232,26 @@ Path.from: (_ToS) -> String
 Path.target: (String path) -> String
 Path.bytes: (String path) -> String?
 Path.identity: (String path) -> String
+Path.same?: (String path, String other) -> bool
 ```
 
-- `Path.target`: The file that a path names, through every link; the path itself when there is no such file.
+- `Path.target`: The file that a path names, through every link and by its full name; the path itself when there is no such file.
 - `Path.bytes`: The bytes of the file, or nil when there is no such file.
-- `Path.identity`: One name for a file, however a path spells it: absolute, through every link, also for a file that does not exist yet.
+- `Path.identity`: A name that every path to a file gives: the number of its folder on the disk, and its name there in lower case.
+- `Path.same?`: Whether two paths name one file; two paths without a file are the same only when they are equal.
 
 ### ReadLog
 
 ```rbs
 ReadLog.read: (String path, String bytes) -> void
-ReadLog.stale?: (String path, String? bytes) -> bool
-ReadLog.replaced: (String path, String? before, String after) -> void
+ReadLog.read_part: (String path, String bytes) -> void
+ReadLog.seen: (String path) -> Integer?
+ReadLog.digest: (String bytes) -> Integer
 ```
 
-- `ReadLog.stale?`: Whether the file was read by this process and now holds other bytes; a file that is gone has nothing to lose.
-- `ReadLog.replaced`: Records a change that this process made; a read that was already old stays old.
+- `ReadLog.read`: O(n) time in the size of the bytes.
+- `ReadLog.read_part`: Records a read of some lines, which does not make an older read of the whole file current.
+- `ReadLog.seen`: The digest of what was read of the file, through this path or another one; nil when it was not read.
 
 ### Repository
 
@@ -342,10 +346,12 @@ Text.lines: (String path, Range[Integer] range) -> String
 
 ```rbs
 Transaction.move: (String from, String to) -> void
+Transaction.clean_up: (String path) -> void
 Transaction#commit: () -> void
 ```
 
 - `Transaction.move`: Renames a file over another one.
+- `Transaction.clean_up`: Deletes a file of this class.
 - `Transaction#commit`: Writes the copies, checks them, then moves every copy into place, or restores every original.
 
 ### Uml

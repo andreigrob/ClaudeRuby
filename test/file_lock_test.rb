@@ -2,9 +2,12 @@ require "minitest/autorun"
 require "rbconfig"
 require "tmpdir"
 require "claude_rb"
+require_relative "stand_in"
 
 # Several processes, threads and other programs that change the same files: no change is lost.
 class FileLockTest < Minitest::Test
+  include StandIn
+
   Text = ClaudeRuby::Text
   EditError = ClaudeRuby::EditError
   LIB = File.expand_path("../lib", __dir__)
@@ -163,6 +166,84 @@ class FileLockTest < Minitest::Test
     assert_equal "inner\n", File.binread(@path)
   end
 
+  # Other names of one file: relative, and on Windows with a dot at the end, with a long-path prefix, in other case,
+  # through the share of the drive (where this user may use it) and by its short name.
+  def other_names(path)
+    FileUtils.mkdir_p(File.join(@dir, "x"))
+    names = [File.join(@dir, ".", "x", "..", File.basename(path))]
+    return names unless Gem.win_platform?
+
+    full = File.realpath(path)
+    names + ["#{path}.", "//?/#{full}", full.swapcase, "//localhost/#{full.sub(":", "$")}", File.join(@dir, "ALONGN~1.TXT")]
+      .select { |name| File.exist?(name) }
+  end
+
+  def test_every_name_of_a_file_has_one_lock_and_keeps_its_name
+    path = file_with("end\n", "a long name.txt")
+    other_names(path).each do |name|
+      assert_equal ClaudeRuby::Path.identity(path), ClaudeRuby::Path.identity(name), name
+      Text.edit(name) { |file| file.insert_before("end\n", "x\n") }
+      assert Dir.children(@dir).any? { |child| child.casecmp?("a long name.txt") }, "after an edit through #{name}"
+    end
+    assert_equal other_names(path).size + 1, File.readlines(path).size
+  end
+
+  def test_every_name_of_a_folder_gives_the_same_lock
+    folder = File.join(@dir, "a long folder")
+    FileUtils.mkdir_p(File.join(folder, "x"))
+    path = file_with("end\n", "a long folder/a.txt")
+    names = [File.join(folder, "x", "..", "a.txt")]
+    names += ["#{folder}./a.txt", File.join(@dir, "ALONGF~1", "a.txt")].select { |name| File.exist?(name) }
+    names.each { |name| assert_equal ClaudeRuby::Path.identity(path), ClaudeRuby::Path.identity(name), name }
+  end
+
+  # A cancelled edit leaves the whole group as it was, or changed as a whole, and no other file.
+  def test_a_cancelled_group_edit_is_done_or_not_done
+    cancel = Class.new(StandardError)
+    paths = %w[1 2 3].map { |name| file_with("old\n", name) }
+    40.times do |round|
+      paths.each { |path| File.binwrite(path, "old\n") }
+      editing = Queue.new
+      edit = Thread.new do
+        Text.edit_all(*paths) { |files| files.each_value { |file| file.replace("old", "new") }; editing << 1 }
+      rescue cancel
+        nil
+      end
+      editing.pop
+      sleep round * 0.0005
+      edit.raise(cancel)
+      edit.join
+      assert_equal 1, paths.map { |path| File.binread(path) }.uniq.size, "round #{round}: half of the group is changed"
+      assert_empty leftovers
+    end
+  end
+
+  def test_a_name_that_starts_with_a_tilde_is_an_ordinary_name
+    path = Dir.chdir(@dir) { "~$notes.txt".tap { |name| Text.create(name, "a\n") } }
+    assert_equal "a\n", File.binread(File.join(@dir, path))
+  end
+
+  def test_a_change_of_an_unedited_file_refuses_the_group
+    other = file_with("two\n", "b.txt")
+    assert_raises(EditError) do
+      Text.edit_all(@path, other) do |files|
+        files[@path].replace("end", files[other].text.chomp)
+        File.binwrite(other, "theirs\n")
+      end
+    end
+    assert_equal ["end\n", "theirs\n"], [@path, other].map { |path| File.binread(path) }
+  end
+
+  def test_the_time_limit_holds_for_a_whole_group
+    lock_timeout(1)
+    other = file_with("end\n", "b.txt")
+    ready = Queue.new
+    holders = { @path => 0.7, other => 1.5 }.map { |path, time| Thread.new { Text.edit(path) { ready << path; sleep time } } }
+    2.times { ready.pop }
+    assert_raises(EditError) { Text.edit_all(@path, other) { flunk "must not run" } }
+    holders.each(&:join)
+  end
+
   def test_a_reader_never_finds_the_file_missing
     session = Process.spawn(*command(ADD_LINES, @path, "s", "40"))
     reads = 0
@@ -190,14 +271,83 @@ class FileLockTest < Minitest::Test
     assert_equal "theirs\nmore\n", File.binread(@path)
   end
 
+  def test_reading_lines_does_not_make_an_old_read_current
+    text = Text.read(@path)
+    File.binwrite(@path, "theirs\n")
+    Text.lines(@path, 1..1)
+    assert_raises(EditError) { Text.write(@path, text) }
+  end
+
+  def test_write_refuses_text_from_old_lines
+    text = Text.lines(@path, 1..)
+    File.binwrite(@path, "theirs\n")
+    assert_raises(EditError) { Text.write(@path, text) }
+  end
+
+  def test_another_name_in_other_case_is_another_file_where_the_system_says_so
+    Text.read(@path)
+    other = file_with("other\n", "A.TXT")
+    return assert_equal("other\n", File.binread(@path)) if File.identical?(@path, other)
+
+    Text.write(other, "new\n")
+    assert_equal "new\n", File.binread(other)
+  end
+
   def test_write_accepts_a_new_read_and_own_changes
     text = Text.read(@path)
     Text.write(@path, "#{text}1\n")
-    Text.edit(@path) { |file| file.replace("1", "2") }
     Text.write(@path, "#{text}3\n")
     File.binwrite(@path, "theirs\n")
     Text.write(@path, "#{Text.read(@path)}mine\n")
     assert_equal "theirs\nmine\n", File.binread(@path)
+  end
+
+  def test_write_refuses_to_drop_an_edit_of_the_same_process
+    text = Text.read(@path)
+    Thread.new { Text.edit(@path) { |file| file.insert_after("end\n", "edit\n") } }.join
+    assert_raises(EditError) { Text.write(@path, text) }
+    assert_equal "end\nedit\n", File.binread(@path)
+  end
+
+  def test_write_refuses_an_old_read_after_the_folder_was_made_again
+    path = file_with("old\n", "x/state.txt".tap { FileUtils.mkdir_p(File.join(@dir, "x")) })
+    text = Text.read(path)
+    File.rename(File.join(@dir, "x"), File.join(@dir, "y"))
+    FileUtils.mkdir_p(File.join(@dir, "x"))
+    File.binwrite(path, "theirs\n")
+    assert_raises(EditError) { Text.write(path, text) }
+  end
+
+  def test_a_read_does_not_count_for_a_file_of_the_same_name_in_another_folder
+    paths = %w[x y].map { |folder| FileUtils.mkdir_p(File.join(@dir, folder)) && file_with("#{folder}\n", "#{folder}/a.txt") }
+    Text.read(paths.first)
+    Text.write(paths.last, "new\n")
+    assert_equal "new\n", File.binread(paths.last)
+  end
+
+  # Such as the root folders of two disks: the lock is shared, and nothing else.
+  def test_two_files_with_one_lock_name_are_two_files
+    paths = %w[x y].map { |folder| FileUtils.mkdir_p(File.join(@dir, folder)) && file_with("#{folder}\n", "#{folder}/a.txt") }
+    with_method(ClaudeRuby::Path, :identity, ->(_path) { "one name" }) do
+      Text.edit_all(*paths) { |files| files.each_value { |file| file.replace("\n", "1\n") } }
+      text = paths.map { |path| Text.read(path) }.first
+      Text.write(paths.first, "#{text}2\n")
+    end
+    assert_equal ["x1\n2\n", "y1\n"], paths.map { |path| File.binread(path) }
+  end
+
+  def test_write_refuses_an_old_read_under_each_name
+    path = file_with("end\n", "a long name.txt")
+    other_names(path).each do |name|
+      text = Text.read(path)
+      File.binwrite(path, "theirs #{name.hash}\n")
+      assert_raises(EditError, name) { Text.write(name, text) }
+    end
+  end
+
+  def test_a_group_refuses_two_names_of_one_file
+    path = file_with("end\n", "a long name.txt")
+    other_names(path).each { |name| assert_raises(ArgumentError, name) { Text.edit_all(path, name) { flunk "must not run" } } }
   end
 
   def test_write_replaces_a_file_that_was_never_read

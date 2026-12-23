@@ -16,7 +16,7 @@ module ClaudeRuby
         findings.empty? ? 0 : 1
       end),
       "create" => Subcommand.new("PATH", "writes standard input to a new file, in LF; fails if it exists",
-                                 ->(path, _err) { Text.create(path, Text.stdin) && 0 }),
+                                 ->(path, _err) { Text.create(path, Text.stdin); 0 }),
       "script" => Subcommand.new("PROJECT/PURPOSE", "saves standard input as a new time-stamped script under $CLAUDE_RB_SCRIPTS, or scripts/ without it, and prints its path",
                                  lambda do |target, _err|
                                    path = Scripts.save(target, Text.stdin)
@@ -25,9 +25,9 @@ module ClaudeRuby
                                    0
                                  end),
       "sync" => Subcommand.new("FOLDER", "commits what changed in a Git repository and pushes it, when its checks pass",
-                               ->(folder, _err) { Sync.new(folder).run && 0 }),
+                               ->(folder, _err) { Sync.new(folder).run; 0 }),
       "write" => Subcommand.new("PATH", "writes standard input to a file, in LF, replacing it",
-                                ->(path, _err) { Text.write(path, Text.stdin) && 0 })
+                                ->(path, _err) { Text.write(path, Text.stdin); 0 })
     }.freeze #: Hash[String, Subcommand]
 
     # The refusals that a user can act on; any other error is a defect and keeps its backtrace.

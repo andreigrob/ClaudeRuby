@@ -15,7 +15,7 @@ module ClaudeRuby
   class Text
     KEEP_HINT = "To edit it and keep its CRLF newlines, set `text: crlf: keep` in #{Config::FILE}, or pass crlf: :keep." #: String
 
-    # The text of the file. A later Text.write of the file is refused if another program has changed it since.
+    # The text of the file. A later Text.write of the file is refused if it has changed since the last read, also by an edit of this process.
     #: (String path) -> String
     def self.read(path)
       path = Path.from(path)
@@ -32,14 +32,15 @@ module ClaudeRuby
     # copy, check gets {path => copy}, and only when every copy passes do the copies replace the
     # originals. A failed change, a failed check or a failed rename leaves every file as it was.
     # The files are locked from the read to the replace, so another edit through this gem waits; a change made by
-    # a program that does not use the lock raises EditError, and is kept.
+    # a program that does not use the lock raises EditError, and is kept, also in a file of the group that the block did not change.
     # crlf: is :refuse or :keep; without it, the setting `text: crlf` of each file counts, else :refuse.
     # O(n) time in the total size of the files.
     #: (*String | Array[String] paths, ?check: _Check?, ?crlf: Symbol?) { (Hash[String, Buffer]) -> void } -> void
     def self.edit_all(*paths, check: nil, crlf: nil)
       paths = paths.flatten
-      twice = paths.map { |path| Path.target(Path.from(path)) }.tally.select { |_, count| count > 1 }.keys
-      raise ArgumentError, "Give each path once: #{twice.join(', ')}." unless twice.empty?
+      twice = paths.map { |path| Path.from(path) }.group_by { |path| Path.identity(path) }.values
+                   .flat_map { |same| same.combination(2).select { |pair| Path.same?(pair.fetch(0), pair.fetch(1)) } }
+      raise ArgumentError, "Give each path once: #{twice.flatten.uniq.join(', ')}." unless twice.empty?
 
       FileLock.hold(paths.map { |path| Path.from(path) }) do
         files = paths.to_h { |path| [path, buffer_for(Path.from(path), crlf)] }
@@ -49,7 +50,7 @@ module ClaudeRuby
         next if changed.empty?
 
         Transaction.new(changed.to_h { |path| [Path.from(path), files.fetch(path).content] }, check:,
-                        expected: changed.to_h { |path| [Path.from(path), originals[path]] }).commit
+                        expected: originals.transform_keys { |path| Path.from(path) }).commit
       end
     end
 
@@ -57,6 +58,7 @@ module ClaudeRuby
     #: (String path, String text) -> void
     def self.create(path, text)
       path = Path.from(path)
+      FileUtils.mkdir_p(File.dirname(path)) # the lock of a file needs its folder
       FileLock.hold([path]) do
         raise EditError, "#{path}: already exists; use Text.edit or Text.write." if File.exist?(path)
 
@@ -65,16 +67,20 @@ module ClaudeRuby
     end
 
     # Creates or replaces the whole file, in LF; crlf: :keep writes the newlines of the text as they are.
-    # Raises EditError when this process read the file and another program has changed it since.
+    # Raises EditError when this process read the file and it has changed since, also by an edit of this process.
     #: (String path, String text, ?crlf: Symbol?) -> void
     def self.write(path, text, crlf: nil)
       path = Path.from(path)
       Config.choice([crlf], [:keep], "crlf mode of a write") if crlf
+      text = Lf.lf(text) unless crlf
+      FileUtils.mkdir_p(File.dirname(path))
       FileLock.hold([path]) do
-        current = Path.bytes(path)
-        raise EditError, "#{path}: changed since this process read it; nothing was written. Read it again, or change it with Text.edit." if ReadLog.stale?(path, current)
+        seen = ReadLog.seen(path)
+        current = Path.bytes(path) if seen
+        raise EditError, "#{path}: changed since this process read it; nothing was written. Read it again, or change it with Text.edit." if current && ReadLog.digest(current) != seen
 
-        Transaction.new({ path => crlf ? text : Lf.lf(text) }, expected: { path => current }).commit
+        Transaction.new({ path => text }, expected: seen ? { path => current } : {}).commit
+        ReadLog.read(path, text) if seen
       end
     end
 
@@ -99,7 +105,7 @@ module ClaudeRuby
     # O(n) in the file's size.
     #: (String path, Range[Integer] range) -> String
     def self.lines(path, range)
-      all = read(path).lines
+      all = load(Path.from(path)).tap { |text| ReadLog.read_part(Path.from(path), text) }.lines
       last = range.end || all.size
       unless range.begin.between?(1, all.size) && last.between?(range.begin, all.size)
         raise ArgumentError, "#{Path.from(path)}: lines #{range} are outside 1..#{all.size}."

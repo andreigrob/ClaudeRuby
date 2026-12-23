@@ -266,18 +266,21 @@ ClaudeRuby::Text.stdin                        # standard input as UTF-8 text in 
 
 ### Several programs at once
 
-Several scripts, sessions or agents can edit the same file. Every call keeps the changes of the others:
+Several scripts, sessions or agents can edit the same file. What each call does with the changes of the others:
 
 | Call | When another program changes the file |
 |---|---|
 | `edit`, `edit_all` | It waits until the other edit is done, then reads the new text, so both changes are kept. |
 | `create` | One program creates the file; the others get `EditError`. |
-| `write` after `read` in one process | `EditError`: the new text comes from an old one. Read the file again, or use `edit`. |
+| `write` after `read` in one process | `EditError`: the new text comes from an old one. Read the file again, or use `edit`. The last `read` counts; `lines` does not make an older `read` current. The same holds after an `edit` in the process itself. |
 | `write` of a file that the process did not read | The file is replaced, because the text does not depend on it. |
 
 - Change a shared file with `edit`. `write` and `claude_rb write` cannot know that a text from outside the process is old.
 - An edit locks its files from the read to the replace, so keep the block short, and do not run a build or a test in it. It waits for at most 30 seconds (the setting `text: lock_timeout`), then raises `EditError` and changes nothing. A process that ends releases its locks.
 - An editor or another tool does not use the lock. When it changes a file during an edit, the edit raises `EditError`, and no file of the group changes; run the edit again. Such a tool can still overwrite a change of an edit, and a change in the very short time between the comparison and the replace is not seen.
+- Give all files of one change to one `edit_all`. Edits inside each other can take the locks in different orders, and then wait for each other until the time limit.
+- Do not cancel an edit with `Thread#raise` on Windows: Ruby can stop responding when it arrives during a file lock. Use the time limit instead.
+- On Windows, a program can keep the file open. When it lets others rename the file, as most log viewers do, the replace takes about a second longer, and the file is missing for a moment. Otherwise the edit raises `Errno::EACCES` after about a second, and changes nothing.
 - The locks are empty files in the temporary folder of the user, so they hold for the programs of one user on one computer that share this folder.
 
 ```ruby
@@ -483,7 +486,7 @@ ruby "$script" test/App.Tests/App.Tests.csproj "FullyQualifiedName~Parsing"
 
 ## Mutant
 
-`ClaudeRuby::Mutant` proves that a check fails without the code it tests. `Mutant.run(changes) { ... }` applies every `Mutant::Change` (`path`, `from`, `to`) in one all-or-nothing edit, where each `from` must occur exactly once, runs the block, and gives every file its original bytes back, also when the block raises. It returns the block's value. The files are not locked during the block: a file that another program changed meanwhile keeps that change, and `EditError` names it, because it still holds the mutant.
+`ClaudeRuby::Mutant` proves that a check fails without the code it tests. `Mutant.run(changes) { ... }` applies every `Mutant::Change` (`path`, `from`, `to`) in one all-or-nothing edit, where each `from` must occur exactly once, runs the block, and gives every file its original bytes back, also when the block raises. It returns the block's value. The files are not locked during the block: a file that another program changed meanwhile keeps that change, and `EditError` names it, because the mutant can still be in it.
 
 ```sh
 script=$(claude_rb script demo/prove-checks <<'RUBY'
@@ -712,22 +715,26 @@ Path.from: (_ToS) -> String
 Path.target: (String path) -> String
 Path.bytes: (String path) -> String?
 Path.identity: (String path) -> String
+Path.same?: (String path, String other) -> bool
 ```
 
-- `Path.target`: The file that a path names, through every link; the path itself when there is no such file.
+- `Path.target`: The file that a path names, through every link and by its full name; the path itself when there is no such file.
 - `Path.bytes`: The bytes of the file, or nil when there is no such file.
-- `Path.identity`: One name for a file, however a path spells it: absolute, through every link, also for a file that does not exist yet.
+- `Path.identity`: A name that every path to a file gives: the number of its folder on the disk, and its name there in lower case.
+- `Path.same?`: Whether two paths name one file; two paths without a file are the same only when they are equal.
 
 ### ReadLog
 
 ```rbs
 ReadLog.read: (String path, String bytes) -> void
-ReadLog.stale?: (String path, String? bytes) -> bool
-ReadLog.replaced: (String path, String? before, String after) -> void
+ReadLog.read_part: (String path, String bytes) -> void
+ReadLog.seen: (String path) -> Integer?
+ReadLog.digest: (String bytes) -> Integer
 ```
 
-- `ReadLog.stale?`: Whether the file was read by this process and now holds other bytes; a file that is gone has nothing to lose.
-- `ReadLog.replaced`: Records a change that this process made; a read that was already old stays old.
+- `ReadLog.read`: O(n) time in the size of the bytes.
+- `ReadLog.read_part`: Records a read of some lines, which does not make an older read of the whole file current.
+- `ReadLog.seen`: The digest of what was read of the file, through this path or another one; nil when it was not read.
 
 ### Repository
 
@@ -822,10 +829,12 @@ Text.lines: (String path, Range[Integer] range) -> String
 
 ```rbs
 Transaction.move: (String from, String to) -> void
+Transaction.clean_up: (String path) -> void
 Transaction#commit: () -> void
 ```
 
 - `Transaction.move`: Renames a file over another one.
+- `Transaction.clean_up`: Deletes a file of this class.
 - `Transaction#commit`: Writes the copies, checks them, then moves every copy into place, or restores every original.
 
 ### Uml
@@ -1004,8 +1013,9 @@ classDiagram
   }
   class ReadLog {
     +read(path, bytes)$
-    +stale?(path, bytes)$ Boolean
-    +replaced(path, before, after)$
+    +read_part(path, bytes)$
+    +seen(path)$ Integer
+    +digest(bytes)$ Integer
   }
   class Busy {
     +retry()$ Object
@@ -1020,7 +1030,6 @@ classDiagram
   FileLock ..> Path : names the file
   FileLock ..> EditError : raises
   ReadLog ..> Path : names the file
-  Transaction ..> ReadLog : records the change
   Transaction ..> Busy : moves
   Path ..> Busy : reads bytes
   class Config {

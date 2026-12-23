@@ -15,13 +15,15 @@ module ClaudeRuby
 
     # Waits for every file, yields, and returns the block's value. Files are taken in sorted order, so two groups
     # cannot block each other. Raises EditError when a file stays held longer than `text: lock_timeout` seconds.
-    # O(k log k) time for k files, without the waiting.
+    # The limit holds for the whole group. O(k log k) time for k files, without the waiting.
     #: [T] (Array[String] paths) { () -> T } -> T
     def self.hold(paths)
       held = held_here
+      start = now
+      # Two files can have the same identity; they then share a lock, which costs only a wait.
       wanted = paths.to_h { |path| [Path.identity(path), path] }.except(*held.keys).sort
       begin
-        wanted.each { |identity, path| held[identity] = acquire(identity, path) }
+        wanted.each { |identity, path| held[identity] = acquire(identity, path, start) }
         yield
       ensure
         wanted.each { |identity, _| held.delete(identity)&.close }
@@ -36,13 +38,13 @@ module ClaudeRuby
     end
 
     # The settings are read only when the file is held, so a broken settings file can still be repaired by an edit.
-    #: (String identity, String path) -> File
-    def self.acquire(identity, path)
+    #: (String identity, String path, Float start) -> File
+    def self.acquire(identity, path, start)
       file = File.open(File.join(folder, Digest::SHA256.hexdigest(identity)), File::RDWR | File::CREAT, 0o600)
       return file if file.flock(File::LOCK_EX | File::LOCK_NB)
 
       limit = Config.for(path, "text")["lock_timeout"] || TIMEOUT
-      deadline = now + limit
+      deadline = start + limit
       until file.flock(File::LOCK_EX | File::LOCK_NB)
         raise EditError, "#{path}: another edit holds it for more than #{limit} s; run the edit again later, or raise `text: lock_timeout`." if now > deadline
 

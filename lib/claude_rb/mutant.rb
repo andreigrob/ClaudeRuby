@@ -23,19 +23,38 @@ module ClaudeRuby
       begin
         yield
       ensure
-        kept = mutated.reject { |path, bytes| restored?(path, bytes, originals.fetch(path)) }.keys
-        raise EditError, "#{kept.join(', ')}: changed during the run, so it still holds the mutant; undo the mutant by hand." unless kept.empty?
+        problems = mutated.filter_map { |path, bytes| restore(path, bytes, originals.fetch(path)) }
+        raise EditError, "#{problems.join(' ')} Undo the mutant by hand." unless problems.empty?
       end
     end
 
-    #: (String path, String mutated, String original) -> bool
-    def self.restored?(path, mutated, original)
+    # Puts the original back, also when the run removed the file or has put it back itself; returns why it could not.
+    #: (String path, String mutated, String original) -> String?
+    def self.restore(path, mutated, original)
       path = Path.from(path)
-      FileLock.hold([path]) { Transaction.new({ path => original }, expected: { path => mutated }).commit }
-      true
-    rescue EditError, SystemCallError
-      false
+      FileLock.hold([path]) do
+        current = Path.bytes(path)
+        next if current == original.b
+        next "#{path}: changed during the run, so that change is kept and the mutant can still be in it." unless [mutated.b, nil].include?(current)
+
+        put_back(path, current, original)
+      end
+    rescue EditError, SystemCallError => error
+      "#{path}: not restored, so it still holds the mutant (#{error.message})."
     end
-    private_class_method :restored?
+
+    # A program that the run started can still have the file open; Windows then refuses the rename, but not the write.
+    #: (String path, String? current, String original) -> nil
+    def self.put_back(path, current, original)
+      Transaction.new({ path => original }, expected: { path => current }).commit
+      nil
+    rescue Errno::EACCES
+      mode = File.stat(path).mode
+      File.chmod(mode | 0o200, path)
+      File.binwrite(path, original)
+      File.chmod(mode, path)
+      nil
+    end
+    private_class_method :restore, :put_back
   end
 end
