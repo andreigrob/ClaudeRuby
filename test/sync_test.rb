@@ -54,6 +54,181 @@ class SyncTest < Minitest::Test
     assert_equal "Unknown sync check spelling; use one of secrets, private.", error.message
   end
 
+  def test_the_first_commit_is_checked_whatever_the_settings_are
+    git("config", "log.showRoot", "false")
+    git("switch", "-q", "--orphan", "fresh")
+    commit_file("b.md", "#{SECRET}\n")
+    git("branch", "-q", "--set-upstream-to=backup/main")
+    assert_refused("b.md:1 of commit")
+  end
+
+  def test_a_secret_in_a_message_that_waits_is_refused
+    git("commit", "-q", "--allow-empty", "-m", "Key", "-m", SECRET)
+    assert_refused("line 3 of the message of commit #{head[0, 10]}")
+  end
+
+  # Git copies a signed tag into the header of the commit that merges it.
+  def test_a_secret_in_the_header_of_a_commit_is_refused
+    tag = "object #{head}\n type commit\n tag v1\n tagger A <a@example.com> 1700000000 +0000\n \n #{SECRET}\n"
+    person = "A <a@example.com> 1700000000 +0000"
+    commit = "tree #{git('rev-parse', 'HEAD^{tree}')}\nparent #{head}\nauthor #{person}\ncommitter #{person}\nmergetag #{tag}\nMerge v1\n"
+    git("reset", "-q", "--hard", git("hash-object", "-t", "commit", "-w", "--stdin", input: commit))
+    assert_refused("the header of commit #{head[0, 10]}")
+  end
+
+  def test_a_secret_in_the_name_of_a_new_file_is_refused_and_not_shown
+    write("#{SECRET}.md", "x\n")
+    refute_includes assert_refused("the name of a new file"), SECRET
+  end
+
+  def test_a_renamed_file_is_read_only_where_it_changes
+    commit_file("a.md", "one\n#{SECRET}\n#{"line\n" * 20}")
+    git("push", "-q")
+    git("mv", "a.md", "b.md")
+    assert_equal ["a.md", "b.md"], sync.sort
+    git("mv", "b.md", "c.md")
+    write("c.md", "one\n#{SECRET}\n#{"line\n" * 20}#{SECRET}\n")
+    refute_includes assert_refused("c.md:23"), "c.md:2 "
+  end
+
+  def test_a_secret_in_the_new_name_of_a_file_is_refused
+    git("mv", "a.md", "#{SECRET}.md")
+    refute_includes assert_refused("the name of a new file"), SECRET
+  end
+
+  def test_a_secret_in_a_file_that_git_treats_as_binary_is_refused
+    write(".gitattributes", "*.env -diff\n")
+    write("a.env", "#{SECRET}\n")
+    assert_refused("a.env:1")
+  end
+
+  def test_a_secret_in_two_bytes_per_character_is_refused
+    %w[UTF-16LE UTF-16BE].each do |encoding|
+      File.binwrite(File.join(@folder, "wide.txt"), "Key\nAKIA#{'A1' * 8}".encode(encoding)) # each letter counts
+      assert_refused("wide.txt:2")
+    end
+  end
+
+  def test_a_tab_does_not_end_a_text_with_two_bytes_per_character
+    File.binwrite(File.join(@folder, "wide.txt"), "password\t= \"abc12345xyz\"\n".encode("UTF-16LE"))
+    assert_refused("wide.txt:1")
+  end
+
+  def test_a_secret_after_a_zero_byte_is_refused
+    File.binwrite(File.join(@folder, "data.bin"), "GH_TOKEN\0#{SECRET}\0next")
+    assert_refused("data.bin:1")
+  end
+
+  def test_two_texts_with_zero_bytes_between_them_are_not_one
+    File.binwrite(File.join(@folder, "data.bin"), "#{'Password'}:\0\0\0Version10.0\0")
+    assert_equal ["data.bin"], sync
+  end
+
+  def test_a_place_does_not_show_a_secret_in_the_name_of_a_file
+    write("#{SECRET}.md", "#{SECRET}\n")
+    refute_includes assert_refused("a file with such a name"), SECRET
+  end
+
+  def test_a_secret_that_only_a_merge_adds_is_refused_and_a_merged_one_is_not_repeated
+    git("switch", "-q", "-c", "side")
+    commit_file("side.md", "#{SECRET}\n")
+    git("push", "-q", "backup", "side")
+    git("switch", "-q", "main")
+    commit_file("b.md", "x\n")
+    git("merge", "-q", "--no-commit", "--no-ff", "side")
+    write("merge.md", "#{SECRET}\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "Merge side")
+    message = assert_refused("merge.md:1 of commit #{head[0, 10]}")
+    refute_includes message, "side.md:1 of commit #{head[0, 10]}"
+  end
+
+  def test_a_secret_that_only_a_merge_adds_is_found_also_with_context_lines
+    ENV["GIT_DIFF_OPTS"] = "-u3" # Git then shows other context lines for each parent
+    commit_file("a.md", "one\ntwo\nthree\nfour\nfive\n")
+    git("switch", "-q", "-c", "side")
+    commit_file("a.md", "zero\none\ntwo\nthree\nfour\nfive\n")
+    git("switch", "-q", "main")
+    commit_file("b.md", "x\n")
+    git("merge", "-q", "--no-commit", "--no-ff", "side")
+    write("a.md", "zero\none\ntwo\nthree\nfour\n#{SECRET}\n")
+    git("commit", "-q", "-a", "-m", "Merge side")
+    assert_refused("a.md:6 of commit #{head[0, 10]}")
+  ensure
+    ENV.delete("GIT_DIFF_OPTS")
+  end
+
+  def test_the_settings_of_the_user_do_not_limit_the_search_for_renamed_files
+    names = %w[a b c].to_h { |name| ["#{name}.md", "#{name}\n#{SECRET}\n#{"line of #{name}\n" * 20}"] }
+    names.each { |name, text| write(name, text) }
+    git("add", "-A")
+    git("commit", "-q", "-m", "By hand")
+    git("push", "-q")
+    git("config", "diff.renameLimit", "1")
+    names.each do |name, text|
+      git("mv", name, "new-#{name}")
+      write("new-#{name}", "#{text}more\n")
+    end
+    assert_equal 6, sync.size
+  end
+
+  def test_a_name_that_only_a_merge_gives_is_read_also_when_one_side_has_the_file
+    git("switch", "-q", "-c", "side")
+    git("rm", "-q", "a.md")
+    commit_file("side.md", "side\n")
+    git("switch", "-q", "main")
+    commit_file("b.md", "x\n")
+    git("merge", "-q", "--no-commit", "--no-ff", "side")
+    write("#{SECRET}.md", git("show", "main:a.md") + "\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "Merge side")
+    assert_refused("the name of a new file of commit #{head[0, 10]}")
+  end
+
+  def test_sends_no_submodule_that_no_check_has_read
+    %w[only no].each do |value| # with "only", Git would send the submodules in place of the branch
+      git("config", "push.recurseSubmodules", value)
+      write("a.md", "#{value}\n")
+      sync
+      assert_equal head, head(@remote), value
+    end
+  end
+
+  def test_a_replaced_commit_is_checked_as_it_is_sent
+    clean = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Clean")
+    commit_file("b.md", "#{SECRET}\n")
+    git("replace", "HEAD", clean)
+    git("reset", "-q", "--hard")
+    assert_refused("b.md:1 of commit")
+  end
+
+  def test_a_refused_push_does_not_show_a_password_that_a_hook_prints
+    hook = File.join(@folder, ".git/hooks/pre-push")
+    ClaudeRuby::Text.write(hook, "#!/bin/sh\necho 'to https://user:#{PASSWORD}@example.com/x.git' >&2\nexit 1\n")
+    File.chmod(0o755, hook)
+    write("a.md", "two\n")
+    error = assert_raises(ClaudeRuby::Command::Failure) { sync }
+    assert_includes error.message, "to https://example.com/x.git"
+    assert_nil error.cause, "the first error holds the password"
+  end
+
+  def test_sends_no_tag_that_no_check_has_read
+    write("a.md", "two\n")
+    git("commit", "-q", "-a", "-m", "By hand")
+    git("tag", "-a", "v9", "-m", SECRET)
+    git("config", "push.followTags", "true")
+    sync
+    assert_equal head, head(@remote)
+    assert_empty git("tag", "--list", folder: @remote)
+  end
+
+  def test_a_tag_with_the_name_of_the_branch_does_not_stop_the_push
+    git("tag", git("branch", "--show-current"))
+    write("a.md", "two\n")
+    sync
+    assert_equal git("rev-parse", "HEAD"), git("rev-parse", "HEAD", folder: @remote)
+  end
+
   def test_without_a_change_makes_no_commit_and_asks_no_check
     gh = FakeGh.new("PRIVATE")
     before = head

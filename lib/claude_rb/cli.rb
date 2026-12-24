@@ -2,6 +2,7 @@ require_relative "text"
 require_relative "commit"
 require_relative "scripts"
 require_relative "sync"
+require_relative "push"
 
 module ClaudeRuby
   # The `claude_rb` command: each subcommand is one row of COMMANDS, which also writes the usage.
@@ -10,6 +11,8 @@ module ClaudeRuby
     Subcommand = Data.define(:argument, :help, :action)
 
     COMMANDS = {
+      "change" => Subcommand.new("FOLDER", "prints the ID of what a branch changes, with its staged changes, for a review of it",
+                                 ->(folder, _err) { print_line(Push.new(folder).change) }),
       "commit-msg" => Subcommand.new("FILE", "checks a commit message, for use as a git commit-msg hook", lambda do |path, err|
         findings = Commit.read(path).findings
         findings.each { |finding| err.puts "commit message, #{finding}" }
@@ -17,13 +20,10 @@ module ClaudeRuby
       end),
       "create" => Subcommand.new("PATH", "writes standard input to a new file, in LF; fails if it exists",
                                  ->(path, _err) { Text.create(path, Text.stdin); 0 }),
+      "push" => Subcommand.new("FOLDER", "pushes the commits of a branch to the branch of its name, when its checks pass, and prints the commit ID",
+                               ->(folder, _err) { print_line(Push.new(folder).run) }),
       "script" => Subcommand.new("PROJECT/PURPOSE", "saves standard input as a new time-stamped script under $CLAUDE_RB_SCRIPTS, or scripts/ without it, and prints its path",
-                                 lambda do |target, _err|
-                                   path = Scripts.save(target, Text.stdin)
-                                   $stdout.binmode
-                                   $stdout.write("#{path}\n")
-                                   0
-                                 end),
+                                 ->(target, _err) { print_line(Scripts.save(target, Text.stdin)) }),
       "sync" => Subcommand.new("FOLDER", "commits what changed in a Git repository and pushes it, when its checks pass",
                                ->(folder, _err) { Sync.new(folder).run; 0 }),
       "write" => Subcommand.new("PATH", "writes standard input to a file, in LF, replacing it",
@@ -31,7 +31,7 @@ module ClaudeRuby
     }.freeze #: Hash[String, Subcommand]
 
     # The refusals that a user can act on; any other error is a defect and keeps its backtrace.
-    REFUSALS = [ArgumentError, EditError, Command::Error, Gh::Error, Repository::Error, Sync::Error, SystemCallError].freeze #: Array[singleton(StandardError)]
+    REFUSALS = [ArgumentError, EditError, Command::Error, Gh::Error, Repository::Error, Reviews::Error, Push::Error, Sync::Error, SystemCallError].freeze #: Array[singleton(StandardError)]
 
     # Runs one subcommand and returns its exit status; a wrong call prints the usage and returns 2, and a
     # refused one prints its reason on one line and returns 1.
@@ -47,6 +47,14 @@ module ClaudeRuby
       1
     end
 
+    # Prints one line in LF, for a caller that reads it, and returns the exit status 0.
+    #: (String text) -> Integer
+    def self.print_line(text)
+      $stdout.binmode
+      $stdout.write("#{text}\n")
+      0
+    end
+
     # Drops the name of the system function that Ruby adds to a file error (" @ rb_sysopen - ").
     #: (String message) -> String
     def self.one_line(message) = message.sub(/ @ \w+ - /, ": ").split("\n").map(&:strip).join(" ")
@@ -58,6 +66,6 @@ module ClaudeRuby
       2
     end
 
-    private_class_method :usage, :one_line
+    private_class_method :usage, :one_line, :print_line
   end
 end

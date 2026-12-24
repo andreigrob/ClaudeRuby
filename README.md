@@ -26,6 +26,7 @@ puts ClaudeRuby::Draft.read("pr-body.md").findings # first person, attribution l
 | `Draft`, `PR`, `Issue`, `Gh` | Checks GitHub text before `gh` sends it, reads pull request bodies back, and handles review threads. |
 | `Watch` | Waits for the next review, check result or change of a pull request. |
 | `Sync`, `Repository`, `Secrets` | `claude_rb sync FOLDER` commits and pushes what changed in any Git repository, after the checks that it chooses. |
+| `Push`, `Branch`, `Tag`, `Reviews` | `claude_rb push FOLDER` pushes a branch to the branch of its name after its checks, which can ask for reviews of the change, and confirms it on the remote. |
 | `Dotnet` | Builds and tests a .NET project, and keeps the whole log. |
 | `Mutant` | Changes code for the length of a test run, to prove that a check fails without it. |
 | `Usage` | Reads the rate-limit shares of Claude Code. |
@@ -38,6 +39,21 @@ The full guide for agents, with every rule and example, is [CLAUDE_README.md](CL
 The public methods with their RBS signatures, generated from the inline types in `lib/` by `rake docs`:
 
 <!-- signatures:begin -->
+### Branch
+
+```rbs
+Branch#change_id: () -> String?
+Branch#staged_change_id: () -> String?
+Branch#outgoing_lines: () -> Array[[String, String]]
+Branch#learn_published: () -> bool
+Branch#push: () -> String
+```
+
+- `Branch#change_id`: The ID of what the commits of the branch change since the base: the same after a new commit message, a rebase or a merge of the base that leaves the changed lines and their surroundings alone.
+- `Branch#staged_change_id`: The ID that change_id gives after a commit of the staged changes.
+- `Branch#outgoing_lines`: Every line of the commits that a push would send, with its place, without the commits of the base, which counts as published.
+- `Branch#push`: Pushes the commit, never forced, and returns its ID, which the remote then has.
+
 ### Buffer
 
 ```rbs
@@ -121,6 +137,14 @@ Diff.lines: (String before, String after) -> Array[Change]
 ```rbs
 Diff::Change#to_s: () -> String
 ```
+
+### Difference
+
+```rbs
+Difference#id: () -> String?
+```
+
+- `Difference#id`: The ID, or nil when nothing changes.
 
 ### Dotnet
 
@@ -240,6 +264,24 @@ Path.same?: (String path, String other) -> bool
 - `Path.identity`: A name that every path to a file gives: the number of its folder on the disk, and its name there in lower case.
 - `Path.same?`: Whether two paths name one file; two paths without a file are the same only when they are equal.
 
+### Push
+
+```rbs
+Push#run: () -> String
+Push#tag: (String name) -> String
+Push#change: () -> String
+```
+
+- `Push#run`: Pushes the branch, and returns the commit ID that the remote then has.
+- `Push#tag`: Pushes an annotated tag, when every check passes and a branch of the remote has its commit, and returns its ID.
+- `Push#change`: The ID that a review of the committed and staged changes names; raises Error when nothing changes.
+
+### Push::ReviewCheck
+
+```rbs
+Push::ReviewCheck#findings: (Branch | Tag outgoing) -> Array[String]
+```
+
 ### ReadLog
 
 ```rbs
@@ -262,14 +304,28 @@ Repository#commit: (String message) -> void
 Repository#push: () -> void
 Repository#unsent?: () -> bool
 Repository#outgoing_lines: () -> Array[[String, String]]
+Repository#learn_published: () -> bool
 Repository#remote_urls: () -> Array[String]
 ```
 
 - `Repository#stage`: Stages every change that .gitignore allows, and returns the changed paths.
 - `Repository#push`: Pushes the branch to its upstream, never forced.
 - `Repository#unsent?`: Whether a commit waits to be pushed.
-- `Repository#outgoing_lines`: Every line that a push of the staged changes would send, with its place: the staged lines, and those of each commit that waits, also when a later one removed them.
+- `Repository#outgoing_lines`: Every line that a push of the staged changes would send, with its place: the staged lines, and those of each commit that waits, also when a later one removed them, with the messages and the names of new files.
+- `Repository#learn_published`: Learns which commits others have pushed, so that outgoing_lines leaves them out.
 - `Repository#remote_urls`: The addresses that a push goes to, without the user name and password that an address can hold.
+
+### Reviews
+
+```rbs
+Reviews#check_reviewers: (Array[String] names) -> void
+Reviews#save: (String change, String reviewer, String text) -> String
+Reviews#missing: (String change, Array[String] reviewers) -> Array[String]
+```
+
+- `Reviews#check_reviewers`: Raises Error for names that cannot each have a report of their own.
+- `Reviews#save`: Keeps the report of a reviewer, in place of an earlier one for the same change, and returns its path.
+- `Reviews#missing`: What a change still needs, in words: a report of each reviewer, and the answers.
 
 ### Scripts
 
@@ -319,7 +375,19 @@ Sync::PrivateCheck#findings: (Repository repository) -> Array[String]
 Sync::SecretCheck#findings: (Repository repository) -> Array[String]
 ```
 
-- `Sync::SecretCheck#findings`: O(n) time in the size of the changes.
+- `Sync::SecretCheck#findings`: Commits of others are not sent again.
+
+### Tag
+
+```rbs
+Tag#change_id: () -> nil
+Tag#outgoing_lines: () -> Array[[String, String]]
+Tag#push: () -> String
+```
+
+- `Tag#change_id`: A tag changes no file, so it needs no review.
+- `Tag#outgoing_lines`: Every line of the tag, and of a tag that it names, with its place.
+- `Tag#push`: Pushes the tag, never forced, and returns its ID.
 
 ### Text
 

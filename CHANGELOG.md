@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.0
+
+- `claude_rb push FOLDER` and `Push.new(folder).run` push the commits of a branch to the branch of the same name, never forced, and compare the commit ID on the remote with the one sent. `push:` in `.claude_rb.yml` sets the base, a branch of a remote, and the checks; the default check is `secrets`.
+- The check `reviews` refuses a push until each of `push: reviewers` has a report on the change in `push: review_folder`, and the reports have answers. `Reviews` keeps the reports.
+- `claude_rb change FOLDER` prints the ID of what a branch and its staged changes change since the base. The ID stays the same after a commit, another commit message, or a merge of the base that leaves the changed lines and the lines around them alone.
+- `Push#tag(name)` pushes an annotated tag, when every check passes and a branch of the remote has its commit. It needs no checked-out branch.
+- The check `secrets` also reads what a merge commit adds by itself, the messages and headers of the commits, the names of new files, files that Git treats as binary, and text with two bytes per character, for `claude_rb sync` too. It reads a renamed file only where the text changes, and all waiting commits with one Git process.
+- `claude_rb sync` checks the first commit of a repository also with `log.showRoot=false`, reads the original of a replaced object, as the push sends it, accepts a tag with the name of the branch, sends no tag and no submodule that the settings `push.followTags` and `push.recurseSubmodules` of Git add, and leaves the user name and password of an address out of its errors.
+
 ## 0.13.0
 
 - Programs that edit the same file at the same time no longer overwrite each other. `Text.edit`, `Text.edit_all`, `Text.create` and `Text.write` hold a lock for each file from the read to the replace, and wait for each other for at most `text: lock_timeout` seconds (default 30), then raise `EditError`.

@@ -6,6 +6,7 @@ require "claude_rb"
 # machine. The first use builds a template that each test copies, because a copy is faster than eight git calls.
 module GitSandbox
   SECRET = "ghp_#{'a1' * 18}".freeze
+  PASSWORD = "pass-word".freeze
 
   # Stands in for gh: answers the visibility and counts the questions.
   class FakeGh
@@ -56,7 +57,7 @@ module GitSandbox
     FileUtils.remove_entry(@dir)
   end
 
-  def git(*arguments, folder: @folder) = ClaudeRuby::Command.capture("git", *arguments, chdir: folder).strip
+  def git(*arguments, folder: @folder, input: "") = ClaudeRuby::Command.capture("git", *arguments, chdir: folder, input:).strip
 
   def write(name, text, folder: @folder) = ClaudeRuby::Text.write(File.join(folder, name), text)
 
