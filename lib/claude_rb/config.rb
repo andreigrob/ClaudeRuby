@@ -21,6 +21,7 @@ module ClaudeRuby
     SETTINGS = {
       "commit" => { "rules" => :names, "types" => :names, "subject_limit" => :limit },
       "draft" => { "rules" => :names },
+      "push" => { "base" => :text, "checks" => :names, "reviewers" => :names, "review_folder" => :text },
       "sync" => { "message" => :text, "checks" => :names },
       "text" => { "crlf" => :crlf, "lock_timeout" => :limit },
       "uml" => { "members" => :limit, "dependencies" => :limit }

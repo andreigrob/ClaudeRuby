@@ -9,6 +9,7 @@ class ConfigTest < Minitest::Test
   DEFAULTS = {
     "commit" => { "rules" => ClaudeRuby::Commit::DEFAULT_RULES, "types" => [], "subject_limit" => ClaudeRuby::Commit::SUBJECT_LIMIT },
     "draft" => { "rules" => ClaudeRuby::Words::RULES.keys },
+    "push" => { "base" => nil, "checks" => ClaudeRuby::Push::DEFAULT_CHECKS, "reviewers" => [], "review_folder" => nil },
     "sync" => { "message" => ClaudeRuby::Sync::DEFAULT_MESSAGE, "checks" => ClaudeRuby::Sync::DEFAULT_CHECKS },
     "text" => { "crlf" => Config::CRLF_MODES.first, "lock_timeout" => ClaudeRuby::FileLock::TIMEOUT },
     "uml" => ClaudeRuby::Uml::Review::LIMITS.transform_keys(&:to_s)
@@ -46,7 +47,7 @@ class ConfigTest < Minitest::Test
   end
 
   def test_an_unknown_section_or_setting_is_named_with_the_known_ones
-    assert_refused("umll:\n  members: 9\n", "Unknown section umll", "commit, draft, sync, text, uml")
+    assert_refused("umll:\n  members: 9\n", "Unknown section umll", "commit, draft, push, sync, text, uml")
     assert_refused("uml:\n  member: 9\n", "Unknown setting member", "members, dependencies")
   end
 

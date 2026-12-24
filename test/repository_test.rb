@@ -75,20 +75,62 @@ class RepositoryTest < Minitest::Test
     write("b c.md", "x\ny")
     subject = repository
     subject.stage
-    assert_equal [["a.md:1", "zero"], ["a.md:3", "++ header"], ["a.md:4", "@@ -1 +9 @@"], ["b c.md:1", "x"], ["b c.md:2", "y"]],
+    assert_equal [["a.md:1", "zero"], ["a.md:3", "++ header"], ["a.md:4", "@@ -1 +9 @@"], ["the name of a new file", "b c.md"], ["b c.md:1", "x"], ["b c.md:2", "y"]],
                  subject.outgoing_lines
   end
 
   def test_outgoing_lines_hold_a_waiting_commit_also_after_its_text_was_removed
     commit_file("b.md", "first\n")
     commit_file("b.md", "second\n")
-    assert_equal %w[first second], repository.outgoing_lines.map(&:last).sort
+    assert_equal ["By hand", "By hand", "b.md", "first", "second"], repository.outgoing_lines.reject { |place, _| place.start_with?("the header") }.map(&:last).sort
+  end
+
+  # Git writes one line per process that it starts itself, so the commands of the gem are counted at their boundary.
+  def count_processes
+    count = 0
+    trace = TracePoint.new(:call) { |call| count += 1 if call.method_id == :bytes && call.self == ClaudeRuby::Command }
+    trace.enable { yield }
+    count
+  end
+
+  def test_the_number_of_processes_does_not_grow_with_the_waiting_commits
+    counts = [1, 4].map do |added|
+      added.times { |number| commit_file("#{added}-#{number}.md", "x\n") }
+      count_processes { ClaudeRuby::Repository.new(@folder).outgoing_lines }
+    end
+    assert_equal counts.first, counts.last
+  end
+
+  def test_a_line_that_looks_like_a_commit_id_is_text
+    commit_file("ids.md", "#{'a' * 40}\nsecond\n")
+    assert_includes ClaudeRuby::Repository.new(@folder).outgoing_lines, ["ids.md:2 of commit #{head[0, 10]}", "second"]
+  end
+
+  def test_lines_have_their_places_also_with_context_lines
+    commit_file("long.md", "one\ntwo\nthree\nfour\n")
+    commit_file("long.md", "one\ntwo\nnew\nfour\n")
+    ENV["GIT_DIFF_OPTS"] = "--unified=3" # stronger than an option of the command
+    lines = ClaudeRuby::Repository.new(@folder).outgoing_lines.select { |place, _| place.end_with?(head[0, 10]) && place.start_with?("long.md") }
+    assert_equal [["long.md:3 of commit #{head[0, 10]}", "new"]], lines
+  ensure
+    ENV.delete("GIT_DIFF_OPTS")
+  end
+
+  # A merge without a difference to one parent adds nothing, and so does an empty commit.
+  def test_a_merge_that_takes_one_side_adds_no_line_by_itself
+    git("switch", "-q", "-c", "side")
+    commit_file("side.md", "side\n")
+    git("switch", "-q", "main")
+    git("merge", "-q", "--no-ff", "-m", "Merge side", "side")
+    git("commit", "-q", "--allow-empty", "-m", "Empty")
+    places = ClaudeRuby::Repository.new(@folder).outgoing_lines.map(&:first).grep(/side\.md:/)
+    assert_equal ["side.md:1 of commit #{git('rev-parse', 'side')[0, 10]}"], places
   end
 
   def test_outgoing_lines_read_a_file_in_another_encoding
     File.binwrite(File.join(@folder, "latin.txt"), "caf\xE9\n".b)
     subject = repository
     subject.stage
-    assert_equal [["latin.txt:1", "caf\xE9".b]], subject.outgoing_lines
+    assert_equal [["the name of a new file", "latin.txt"], ["latin.txt:1", "caf\xE9".b]], subject.outgoing_lines
   end
 end

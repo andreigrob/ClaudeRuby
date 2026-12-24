@@ -163,6 +163,8 @@ commit:
   subject_limit: 100
 draft:
   rules: [placeholder]
+push:
+  base: origin/develop
 sync:
   message: "docs: update {files}"
 text:
@@ -179,6 +181,10 @@ uml:
 | `commit: types` | none | Subject types that are allowed next to the standard ones. |
 | `commit: subject_limit` | `72` | The most characters of a subject. |
 | `draft: rules` | `first_person`, `attribution`, `placeholder` | The text rules for drafts that are read from a file. |
+| `push: base` | none | The branch that a change is compared with; without it, the default branch of the remote. See "Push". |
+| `push: checks` | `secrets` | What must pass before a push of `claude_rb push`. |
+| `push: reviewers` | none | Who must have reviewed a change, for the check `reviews`. |
+| `push: review_folder` | none | The folder of the reports, for the check `reviews`; it can be relative to the repository. |
 | `sync: message` | `Update {files}` | The commit subject; see "Sync". |
 | `sync: checks` | `secrets` | What must pass before a push; see "Sync". |
 | `text: crlf` | `refuse` | An edit of a CRLF file: `refuse`, or `keep` its newlines. |
@@ -379,7 +385,7 @@ sync:
 | `message` | `Update {files}` | The commit subject. `{files}` is the path of a single changed file, or a count such as `3 files`; the paths are the body. |
 | `checks` | `[secrets]` | What must pass before anything is committed or pushed; `[]` for no check. |
 
-- `secrets` refuses an outgoing line shaped like a secret, and names its place and the rule, never the value. `Secrets.findings(text)` holds the shapes: tokens of GitHub, Anthropic, AWS, Google, Slack and RubyGems, JSON web tokens, private keys, passwords in URLs, and literal password values with a digit. It cannot find a secret of another shape, or one in a binary file or a merge commit.
+- `secrets` refuses an outgoing line shaped like a secret, and names its place and the rule, never the value. `Secrets.findings(text)` holds the shapes: tokens of GitHub, Anthropic, AWS, Google, Slack and RubyGems, JSON web tokens, private keys, passwords in URLs, and literal password values with a digit. It reads the changed lines, also of files that Git treats as binary, what a merge commit adds by itself, the messages and headers of the commits, and the names of new files. In a renamed file it reads the lines that change, or the whole file when one commit moves and edits more than 1000 files. It cannot find a secret of another shape, one in a compressed file, one in a commit that the deprecated file `.git/info/grafts` hides, or one that a hook of Git sends by itself, such as a file of Git LFS. The push sends the branch alone: no tags and no submodules, whatever the settings of Git say. With `push.recurseSubmodules`, it is refused when a submodule commit is on no remote, as with `check`.
 - `private` refuses a GitHub repository that is not private, and names its address without a user name or password; it needs the GitHub CLI, `gh`.
 - When a check refuses, or cannot answer, every change stays in the folder, unstaged.
 - The push is never forced: when the remote has moved, it fails, and the remote keeps its commits. A commit that could not be pushed goes out with the next run. Without a change and without such a commit, nothing uses the network.
@@ -400,6 +406,45 @@ To run it without a person, call the command from anything that runs commands:
   }
 }
 ```
+
+## Push
+
+`claude_rb push FOLDER` pushes the commits of the checked-out branch to the branch of the same name, after its checks, and reads the commit ID back from the remote. It commits nothing, works with any Git host, and never forces a push:
+
+```sh
+claude_rb change path/to/repository # the ID of the change, for a review
+claude_rb push path/to/repository   # prints the commit ID that the remote has
+```
+
+```ruby
+require "claude_rb"
+
+push = ClaudeRuby::Push.new("path/to/repository")
+push.run           # the commit ID that the remote has
+push.tag("v1.2.0") # an annotated tag, whose commit a branch of the remote holds
+```
+
+A repository can ask for reviews before a push, for example where no service reviews its pull requests:
+
+```yaml
+push:
+  base: origin/main
+  checks: [secrets, reviews]
+  reviewers: [alice, bob]
+  review_folder: ../reviews
+```
+
+- A reviewer can be a person or a program. `ClaudeRuby::Reviews.new(folder).save(change, reviewer, text)` keeps a report as `FOLDER/CHANGE/REVIEWER.md`, with the name of the reviewer in lower case, and the author writes what became of each finding into `FOLDER/CHANGE/answers.md`. The check `reviews` refuses the push until every file exists and has text.
+- The change is named by what it changes since the base, not by its commits. A new commit message, a commit of the staged changes, a rebase or a merge of the base keeps the ID when the changed lines and the three lines around them stay as they are. Lines that the base adds or removes between two nearby changes can also give a new ID. Another line, blank, newline, binary file or file mode gives a new ID, which needs new reviews. Line numbers do not count, so the same edit in another place with the same three lines around it keeps the ID.
+- `claude_rb change` also counts staged changes, so that a review can take place before the commit, and refuses an unresolved conflict. `claude_rb push` counts the commits, because it sends nothing else. A branch that changes nothing needs no review.
+- The remote is the one of `branch.NAME.pushRemote` or `remote.pushDefault`, then that of an upstream with the name of the branch, then the only one, then `origin`. The branch goes to a branch of its own name, whatever `push.default` says, and that branch becomes its upstream, also in place of another one on the same remote, such as `origin/main`. With a configured push remote, or an upstream on another remote, the upstream stays, so `git pull` still reads it. The remote can also be an address without a name; it has no default branch, so `reviews` and `claude_rb change` then need `base`.
+- The other checks are those of `sync`: `secrets` reads each commit that neither the remote nor the base has, and gets the commits of others from the remote only when it finds something, and `private` refuses a public GitHub repository.
+- The base is a branch of a remote, such as `origin/main`. A local branch is refused, because it can hold commits that no check has seen. A push sends the branch alone: no tags and no submodules.
+- A review covers the difference to the base. A file that one commit adds and a later one removes is not part of it, though the push sends it; `secrets` reads it. The commits of the base count as published, as the last `git fetch` showed them, also when the base is on another remote than the push: name a base that everyone who reads the push may read.
+- Keep the reports outside the repository, or in an ignored folder: a report that is committed changes the ID that it names. A new report sets older answers aside, so its findings need new ones.
+- A push with force, and the deletion of a remote branch, are not offered: run `git` for them.
+- `Push#tag` works without a checked-out branch. Its commit must be on a branch at every address of the remote, and the checks read the message of the tag. It needs no review, because the reviews belong to the push of the branch.
+- The check shows that the reports exist, not that they are right.
 
 ## GitHub
 
@@ -521,6 +566,21 @@ bundle exec rake docs
 ```
 
 <!-- signatures:begin -->
+### Branch
+
+```rbs
+Branch#change_id: () -> String?
+Branch#staged_change_id: () -> String?
+Branch#outgoing_lines: () -> Array[[String, String]]
+Branch#learn_published: () -> bool
+Branch#push: () -> String
+```
+
+- `Branch#change_id`: The ID of what the commits of the branch change since the base: the same after a new commit message, a rebase or a merge of the base that leaves the changed lines and their surroundings alone.
+- `Branch#staged_change_id`: The ID that change_id gives after a commit of the staged changes.
+- `Branch#outgoing_lines`: Every line of the commits that a push would send, with its place, without the commits of the base, which counts as published.
+- `Branch#push`: Pushes the commit, never forced, and returns its ID, which the remote then has.
+
 ### Buffer
 
 ```rbs
@@ -604,6 +664,14 @@ Diff.lines: (String before, String after) -> Array[Change]
 ```rbs
 Diff::Change#to_s: () -> String
 ```
+
+### Difference
+
+```rbs
+Difference#id: () -> String?
+```
+
+- `Difference#id`: The ID, or nil when nothing changes.
 
 ### Dotnet
 
@@ -723,6 +791,24 @@ Path.same?: (String path, String other) -> bool
 - `Path.identity`: A name that every path to a file gives: the number of its folder on the disk, and its name there in lower case.
 - `Path.same?`: Whether two paths name one file; two paths without a file are the same only when they are equal.
 
+### Push
+
+```rbs
+Push#run: () -> String
+Push#tag: (String name) -> String
+Push#change: () -> String
+```
+
+- `Push#run`: Pushes the branch, and returns the commit ID that the remote then has.
+- `Push#tag`: Pushes an annotated tag, when every check passes and a branch of the remote has its commit, and returns its ID.
+- `Push#change`: The ID that a review of the committed and staged changes names; raises Error when nothing changes.
+
+### Push::ReviewCheck
+
+```rbs
+Push::ReviewCheck#findings: (Branch | Tag outgoing) -> Array[String]
+```
+
 ### ReadLog
 
 ```rbs
@@ -745,14 +831,28 @@ Repository#commit: (String message) -> void
 Repository#push: () -> void
 Repository#unsent?: () -> bool
 Repository#outgoing_lines: () -> Array[[String, String]]
+Repository#learn_published: () -> bool
 Repository#remote_urls: () -> Array[String]
 ```
 
 - `Repository#stage`: Stages every change that .gitignore allows, and returns the changed paths.
 - `Repository#push`: Pushes the branch to its upstream, never forced.
 - `Repository#unsent?`: Whether a commit waits to be pushed.
-- `Repository#outgoing_lines`: Every line that a push of the staged changes would send, with its place: the staged lines, and those of each commit that waits, also when a later one removed them.
+- `Repository#outgoing_lines`: Every line that a push of the staged changes would send, with its place: the staged lines, and those of each commit that waits, also when a later one removed them, with the messages and the names of new files.
+- `Repository#learn_published`: Learns which commits others have pushed, so that outgoing_lines leaves them out.
 - `Repository#remote_urls`: The addresses that a push goes to, without the user name and password that an address can hold.
+
+### Reviews
+
+```rbs
+Reviews#check_reviewers: (Array[String] names) -> void
+Reviews#save: (String change, String reviewer, String text) -> String
+Reviews#missing: (String change, Array[String] reviewers) -> Array[String]
+```
+
+- `Reviews#check_reviewers`: Raises Error for names that cannot each have a report of their own.
+- `Reviews#save`: Keeps the report of a reviewer, in place of an earlier one for the same change, and returns its path.
+- `Reviews#missing`: What a change still needs, in words: a report of each reviewer, and the answers.
 
 ### Scripts
 
@@ -802,7 +902,19 @@ Sync::PrivateCheck#findings: (Repository repository) -> Array[String]
 Sync::SecretCheck#findings: (Repository repository) -> Array[String]
 ```
 
-- `Sync::SecretCheck#findings`: O(n) time in the size of the changes.
+- `Sync::SecretCheck#findings`: Commits of others are not sent again.
+
+### Tag
+
+```rbs
+Tag#change_id: () -> nil
+Tag#outgoing_lines: () -> Array[[String, String]]
+Tag#push: () -> String
+```
+
+- `Tag#change_id`: A tag changes no file, so it needs no review.
+- `Tag#outgoing_lines`: Every line of the tag, and of a tag that it names, with its place.
+- `Tag#push`: Pushes the tag, never forced, and returns its ID.
 
 ### Text
 
@@ -1183,6 +1295,89 @@ flowchart TD
   checks -- yes --> commit["commit the changes"]
   commit --> push["git push, never forced"]
   push --> done
+```
+
+`Push`: `Outgoing` is the `Repository` that is sent to the push remote: a `Branch`, to the branch of its own name, or a `Tag`. `Push` adds the check `reviews` to the checks of `Sync`, and asks every check about both.
+
+```mermaid
+classDiagram
+  %% allow dependencies Push: facade over the branch, the tag, the checks and the settings
+  %% layer Program: Cli
+  %% layer Library: Push
+  %% layer Checks: ReviewCheck, Sync
+  %% layer Repository: Branch, Tag, Reviews
+  %% layer Base: Outgoing, Repository, Difference, Text, Config
+  class Cli {
+    +run(argv, err)$ Integer
+  }
+  class Push {
+    +CHECKS Array
+    +run() String
+    +tag(name) String
+    +change() String
+  }
+  class ReviewCheck {
+    +findings(outgoing) Array
+  }
+  class Sync {
+    +CHECKS Hash
+  }
+  class Branch {
+    +commit_id String
+    +change_id() String
+    +staged_change_id() String
+  }
+  class Tag
+  class Outgoing {
+    <<abstract>>
+  }
+  class Reviews {
+    +save(change, reviewer, text) String
+    +missing(change, reviewers) Array
+    +check_reviewers(names)
+  }
+  class Difference {
+    +id() String
+  }
+  class Repository {
+    +push()
+    +outgoing_lines() Array
+    +remote_urls() Array
+  }
+  Cli ..> Push : runs
+  Push ..> Config : reads settings
+  Push ..> Sync : takes the shared checks
+  Push ..> ReviewCheck : asks
+  Push ..> Branch : pushes
+  Push ..> Tag : pushes
+  ReviewCheck ..> Branch : reads the change
+  ReviewCheck ..> Reviews : looks for the reports
+  Repository <|-- Outgoing
+  Outgoing <|-- Branch
+  Outgoing <|-- Tag
+  Branch ..> Difference : names the change
+  Reviews ..> Text : keeps the reports
+```
+
+```mermaid
+sequenceDiagram
+  participant Caller
+  participant Push
+  participant ReviewCheck
+  participant Branch
+  participant Remote
+  Caller->>Push: run
+  Push->>Branch: new, reads the commit once
+  Push->>ReviewCheck: findings(branch)
+  ReviewCheck->>Branch: change_id
+  alt a report or the answers are missing
+    Push-->>Caller: raise Push::Error, nothing pushed
+  else every check passes
+    Push->>Branch: push
+    Branch->>Remote: git push COMMIT:refs/heads/NAME, never forced
+    Branch->>Remote: git push --dry-run, what is still missing
+    Branch-->>Caller: the commit ID, or Repository::Error when it differs
+  end
 ```
 
 `Uml`: the `ClaudeRuby::Uml` facade renders through the `Mmdc` boundary, which tests replace with a fake renderer, and reviews through `Diagram` and `Review`.
