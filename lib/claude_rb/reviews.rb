@@ -12,6 +12,16 @@ module ClaudeRuby
     DEVICE = /\A(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|\z)/i #: Regexp
     CHANGE = /\A\h{64}\z/ #: Regexp
 
+    # What a change still needs, as `missing` says it, in the folder that holds most of its reports: `folder` can be a
+    # pattern of Dir.glob, such as `items/*/reviews`. An existing folder is taken by its name.
+    # A relative folder starts in `base`. O(f * n) time for f folders and n reviewers.
+    #: (String folder, String change, Array[String] reviewers, ?base: String) -> Array[String]
+    def self.missing(folder, change, reviewers, base: Dir.pwd)
+      path = File.expand_path(Path.from(folder), base)
+      folders = File.directory?(path) ? [path] : Dir.glob(Path.from(folder), base:).map { |name| File.expand_path(name, base) }
+      folders.map { |name| new(name).missing(change, reviewers) }.min_by(&:size) || new(path).needs(change, reviewers).values
+    end
+
     #: (String folder) -> void
     def initialize(folder)
       @folder = Path.from(folder)
@@ -45,11 +55,14 @@ module ClaudeRuby
     # What a change still needs, in words: a report of each reviewer, and the answers.
     # O(n) time in the number of reviewers.
     #: (String change, Array[String] reviewers) -> Array[String]
-    def missing(change, reviewers)
-      needs = reviewers.to_h { |reviewer| [reviewer, "review by #{reviewer}"] }.merge(ANSWERS => "answers to its reviews")
-      needs.filter_map do |name, need|
+    def missing(change, reviewers) = needs(change, reviewers).select { |file, _| Path.bytes(file).to_s.strip.empty? }.values
+
+    # Each file that a change needs, with the words that say so while it is missing.
+    #: (String change, Array[String] reviewers) -> Hash[String, String]
+    def needs(change, reviewers)
+      reviewers.to_h { |reviewer| [reviewer, "review by #{reviewer}"] }.merge(ANSWERS => "answers to its reviews").to_h do |name, need|
         file = path(change, name)
-        "the change has no #{need} (#{file})" if Path.bytes(file).to_s.strip.empty?
+        [file, "the change has no #{need} (#{file})"]
       end
     end
 

@@ -470,4 +470,17 @@ end
     assert_match(/bad\.txt/, error.message)
     refute_match(/good\.txt/, error.message)
   end
+
+  # A thread that reads a file during the search adds a path to the table.
+  def test_a_read_during_the_search_for_a_file_does_not_fail
+    Dir.mktmpdir do |dir|
+      one, two, three = %w[1 2 3].map { |name| File.join(dir, name, "same.md").tap { |path| ClaudeRuby::Text.write(path, "x\n") } }
+      identical = File.method(:identical?)
+      ClaudeRuby::Text.read(one)
+      File.define_singleton_method(:identical?) { |*paths| ClaudeRuby::ReadLog.read(three, "x\n") && identical.call(*paths) }
+      assert_nil ClaudeRuby::ReadLog.seen(two)
+    ensure
+      File.define_singleton_method(:identical?, identical) if identical
+    end
+  end
 end

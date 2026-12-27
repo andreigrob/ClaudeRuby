@@ -26,6 +26,7 @@ puts ClaudeRuby::Draft.read("pr-body.md").findings # first person, attribution l
 | `Draft`, `PR`, `Issue`, `Gh` | Checks GitHub text before `gh` sends it, reads pull request bodies back, and handles review threads. |
 | `Watch` | Waits for the next review, check result or change of a pull request. |
 | `Sync`, `Repository`, `Secrets` | `claude_rb sync FOLDER` commits and pushes what changed in any Git repository, after the checks that it chooses. |
+| `Backup` | `claude_rb backup FOLDER REMOTE` copies every branch and the uncommitted changes of every worktree to a remote, and changes nothing in the clone. |
 | `Push`, `Branch`, `Tag`, `Reviews` | `claude_rb push FOLDER` pushes a branch to the branch of its name after its checks, which can ask for reviews of the change, and confirms it on the remote. |
 | `Dotnet` | Builds and tests a .NET project, and keeps the whole log. |
 | `Mutant` | Changes code for the length of a test run, to prove that a check fails without it. |
@@ -39,6 +40,41 @@ The full guide for agents, with every rule and example, is [CLAUDE_README.md](CL
 The public methods with their RBS signatures, generated from the inline types in `lib/` by `rake docs`:
 
 <!-- signatures:begin -->
+### Backup
+
+```rbs
+Backup#run: () -> Array[String]
+```
+
+- `Backup#run`: Pushes the copies, never forced, and returns the names of their branches on the remote.
+
+### Backup::Copies
+
+```rbs
+Backup::Copies#outgoing_lines: () -> Array[[String, String]]
+Backup::Copies#learn_published: () -> bool
+Backup::Copies#push: () -> Array[String]
+```
+
+- `Backup::Copies#outgoing_lines`: Every line that the backup would send, without what the remote has now and without the commits of the base.
+- `Backup::Copies#push`: Pushes every branch, never forced, and returns their names.
+
+### Backup::Files
+
+```rbs
+Backup::Files#tree: (except: Array[String]) -> String
+```
+
+- `Backup::Files#tree`: The tree of all files as they are now, also untracked ones, without ignored ones and without the folders of `except`.
+
+### Backup::Worktree
+
+```rbs
+Backup::Worktree#name: () -> String
+```
+
+- `Backup::Worktree#name`: The name of its folder, as a part of a branch name.
+
 ### Branch
 
 ```rbs
@@ -90,12 +126,12 @@ Cli.run: (Array[String] argv, ?err: _Output) -> Integer
 ### Command
 
 ```rbs
-Command.capture: (*String command, ?chdir: String, ?input: String) -> String
-Command.bytes: (*String command, ?chdir: String, ?input: String) -> String
+Command.capture: (*String command, ?chdir: String, ?input: String, ?env: Hash[String, String]) -> String
+Command.bytes: (*String command, ?chdir: String, ?input: String, ?env: Hash[String, String]) -> String
 Command.combined: (*String command) -> [String, Integer?]
 ```
 
-- `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF; `input` goes to its standard input.
+- `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF; `input` goes to its standard input, and `env` adds variables to its environment.
 - `Command.bytes`: The standard output of `command` as it is, in binary: for output that can hold any encoding.
 - `Command.combined`: The standard output and error output of `command` in one text, in the order it printed them, in UTF-8 and LF, and its exit status: for programs whose failure is a result.
 
@@ -231,6 +267,16 @@ Mutant.run: [T] (Array[Change] changes) { () -> T } -> T
 
 - `Mutant.run`: Applies every change in one all-or-nothing edit, yields, and returns the block's value.
 
+### Originals
+
+```rbs
+Originals#same?: (String path) -> bool
+Originals#restore: () { (String path) -> boolish } -> Array[String]
+```
+
+- `Originals#same?`: Whether the folder has at the path what was copied: nothing, a folder, or a file of the same kind, mode and content.
+- `Originals#restore`: Puts back everything that has changed since, and returns the paths to look at: of files that were moved away, and of those that cannot be put back.
+
 ### PR
 
 ```rbs
@@ -255,12 +301,16 @@ PR#resolve: (Thread thread) -> String
 Path.from: (_ToS) -> String
 Path.target: (String path) -> String
 Path.bytes: (String path) -> String?
+Path.entry: (String root, String path) -> File::Stat?
+Path.file?: (String root, String path) -> bool
 Path.identity: (String path) -> String
 Path.same?: (String path, String other) -> bool
 ```
 
 - `Path.target`: The file that a path names, through every link and by its full name; the path itself when there is no such file.
 - `Path.bytes`: The bytes of the file, or nil when there is no such file.
+- `Path.entry`: What a folder has at a path inside it, also a link to nothing; nil when nothing is there, or only behind a link, because that belongs to another folder.
+- `Path.file?`: Whether a folder has a file, or a link to anything, at a path inside it.
 - `Path.identity`: A name that every path to a file gives: the number of its folder on the disk, and its name there in lower case.
 - `Path.same?`: Whether two paths name one file; two paths without a file are the same only when they are equal.
 
@@ -302,6 +352,7 @@ Repository#stage: () -> Array[String]
 Repository#unstage: () -> void
 Repository#commit: (String message) -> void
 Repository#push: () -> void
+Repository#merge_upstream: () -> void
 Repository#unsent?: () -> bool
 Repository#outgoing_lines: () -> Array[[String, String]]
 Repository#learn_published: () -> bool
@@ -310,6 +361,7 @@ Repository#remote_urls: () -> Array[String]
 
 - `Repository#stage`: Stages every change that .gitignore allows, and returns the changed paths.
 - `Repository#push`: Pushes the branch to its upstream, never forced.
+- `Repository#merge_upstream`: Gets what others pushed to the upstream and merges it.
 - `Repository#unsent?`: Whether a commit waits to be pushed.
 - `Repository#outgoing_lines`: Every line that a push of the staged changes would send, with its place: the staged lines, and those of each commit that waits, also when a later one removed them, with the messages and the names of new files.
 - `Repository#learn_published`: Learns which commits others have pushed, so that outgoing_lines leaves them out.
@@ -318,14 +370,18 @@ Repository#remote_urls: () -> Array[String]
 ### Reviews
 
 ```rbs
+Reviews.missing: (String folder, String change, Array[String] reviewers, ?base: String) -> Array[String]
 Reviews#check_reviewers: (Array[String] names) -> void
 Reviews#save: (String change, String reviewer, String text) -> String
 Reviews#missing: (String change, Array[String] reviewers) -> Array[String]
+Reviews#needs: (String change, Array[String] reviewers) -> Hash[String, String]
 ```
 
+- `Reviews.missing`: What a change still needs, as `missing` says it, in the folder that holds most of its reports: `folder` can be a pattern of Dir.glob, such as `items/*/reviews`.
 - `Reviews#check_reviewers`: Raises Error for names that cannot each have a report of their own.
 - `Reviews#save`: Keeps the report of a reviewer, in place of an earlier one for the same change, and returns its path.
 - `Reviews#missing`: What a change still needs, in words: a report of each reviewer, and the answers.
+- `Reviews#needs`: Each file that a change needs, with the words that say so while it is missing.
 
 ### Scripts
 
@@ -358,9 +414,11 @@ Signatures.fill: (String text, String generated) -> String
 ### Sync
 
 ```rbs
+Sync.checks: (Array[untyped]? names, Gh gh) -> Array[_SyncCheck]
 Sync#run: () -> Array[String]
 ```
 
+- `Sync.checks`: The named checks, or the default ones for nil.
 - `Sync#run`: Commits and pushes, and returns the committed paths.
 
 ### Sync::PrivateCheck

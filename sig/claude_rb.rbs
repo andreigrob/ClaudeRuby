@@ -30,9 +30,9 @@ end
     class Subcommand < Data
       attr_reader argument: String
       attr_reader help: String
-      attr_reader action: ^(String, _Output) -> Integer
-      def self.new: (String argument, String help, ^(String, _Output) -> Integer action) -> instance
-                  | (argument: String, help: String, action: ^(String, _Output) -> Integer) -> instance
+      attr_reader action: ^(*untyped) -> Integer
+      def self.new: (String argument, String help, ^(*untyped) -> Integer action) -> instance
+                  | (argument: String, help: String, action: ^(*untyped) -> Integer) -> instance
     end
   end
 

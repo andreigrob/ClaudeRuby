@@ -3,6 +3,7 @@ require_relative "commit"
 require_relative "scripts"
 require_relative "sync"
 require_relative "push"
+require_relative "backup"
 
 module ClaudeRuby
   # The `claude_rb` command: each subcommand is one row of COMMANDS, which also writes the usage.
@@ -11,6 +12,8 @@ module ClaudeRuby
     Subcommand = Data.define(:argument, :help, :action)
 
     COMMANDS = {
+      "backup" => Subcommand.new("FOLDER REMOTE", "pushes every branch and the uncommitted changes of every worktree to a remote, when the checks pass",
+                                 ->(folder, remote, _err) { Backup.new(folder, remote).run; 0 }),
       "change" => Subcommand.new("FOLDER", "prints the ID of what a branch changes, with its staged changes, for a review of it",
                                  ->(folder, _err) { print_line(Push.new(folder).change) }),
       "commit-msg" => Subcommand.new("FILE", "checks a commit message, for use as a git commit-msg hook", lambda do |path, err|
@@ -31,17 +34,17 @@ module ClaudeRuby
     }.freeze #: Hash[String, Subcommand]
 
     # The refusals that a user can act on; any other error is a defect and keeps its backtrace.
-    REFUSALS = [ArgumentError, EditError, Command::Error, Gh::Error, Repository::Error, Reviews::Error, Push::Error, Sync::Error, SystemCallError].freeze #: Array[singleton(StandardError)]
+    REFUSALS = [ArgumentError, Backup::Error, EditError, Command::Error, Gh::Error, Repository::Error, Reviews::Error, Push::Error, Sync::Error, SystemCallError].freeze #: Array[singleton(StandardError)]
 
     # Runs one subcommand and returns its exit status; a wrong call prints the usage and returns 2, and a
     # refused one prints its reason on one line and returns 1.
     #: (Array[String] argv, ?err: _Output) -> Integer
     def self.run(argv, err: $stderr)
-      name, argument, *rest = argv
+      name, *arguments = argv
       subcommand = COMMANDS[name]
-      return usage(err) unless subcommand && argument && rest.empty?
+      return usage(err) unless subcommand && arguments.size == subcommand.argument.split.size
 
-      subcommand.action.call(argument, err)
+      subcommand.action.call(*arguments, err)
     rescue *REFUSALS => error
       err.puts "claude_rb #{name}: #{one_line(error.message)}"
       1

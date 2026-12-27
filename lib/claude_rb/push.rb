@@ -54,14 +54,8 @@ module ClaudeRuby
     #: (Array[untyped] names, Gh gh) -> Array[untyped]
     def build(names, gh)
       Config.choice(names, CHECKS, "push check").map do |name|
-        name == :reviews ? ReviewCheck.new(@reviewers, review_path) : Sync::CHECKS.fetch(name).call(gh)
+        name == :reviews ? ReviewCheck.new(@reviewers, @review_folder, @folder) : Sync::CHECKS.fetch(name).call(gh)
       end
-    end
-
-    #: () -> String?
-    def review_path
-      folder = @review_folder
-      File.expand_path(Path.from(folder), @folder) if folder
     end
   end
 end

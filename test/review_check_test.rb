@@ -197,4 +197,32 @@ class ReviewCheckTest < Minitest::Test
     assert_includes assert_raises(ArgumentError) { push(checks: [:reviews], reviewers: REVIEWERS) }.message, "push: review_folder:"
     assert_equal "Unknown push check spelling; use one of secrets, private, reviews.", assert_raises(ArgumentError) { push(checks: [:spelling]) }.message
   end
+
+  def test_a_pattern_finds_the_reports_in_one_of_several_folders
+    change = push.change
+    REVIEWERS.each { |name| ClaudeRuby::Text.write(File.join(@dir, "items/7/reviews", change, "#{name}.md"), "Nothing found.\n") }
+    FileUtils.mkdir_p(File.join(@dir, "items/6/reviews"))
+    pattern = "../items/*/reviews" # relative to the clone
+    message = assert_refused("no answers") { reviewed(review_folder: pattern).run }
+    assert_includes message, "items/7/reviews/#{change}/answers.md"
+    ClaudeRuby::Text.write(File.join(@dir, "items/7/reviews", change, "answers.md"), "None.\n")
+    assert reviewed(review_folder: pattern).run
+  end
+
+  def test_a_folder_whose_name_looks_like_a_pattern_is_taken_by_its_name
+    @reviews = File.join(@dir, "re[v]iews")
+    review
+    assert reviewed.run
+  end
+
+  def test_a_pattern_without_a_folder_names_what_is_missing
+    FileUtils.mkdir_p(File.join(@dir, "items"))
+    message = assert_refused("no review by first") { reviewed(review_folder: "../items/*/reviews").run }
+    assert_includes message, "items/*/reviews/#{push.change}/first.md"
+  end
+
+  def test_a_pattern_can_name_the_folder_itself_too
+    review
+    assert reviewed(review_folder: "../{,items/*/}reviews").run
+  end
 end
