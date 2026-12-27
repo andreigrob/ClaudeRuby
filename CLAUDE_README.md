@@ -311,7 +311,7 @@ Code that cannot use `ClaudeRuby::Text` (for example, a project's own scripts) f
 
 ## Uml
 
-`ClaudeRuby::Uml` proves that Mermaid diagrams render, with the Mermaid CLI (`mmdc`), and reviews class diagrams for an elegant design. A Markdown file is checked fence by fence (```` ```mermaid ````), and a `.mmd` file as one diagram:
+`ClaudeRuby::Uml` proves that Mermaid diagrams render, with the Mermaid CLI (`mmdc`), and reviews class diagrams for an elegant design. A Markdown file is checked fence by fence (```` ```mermaid ````), also where a fence is indented, as under a list item, and a `.mmd` file as one diagram:
 
 ```sh
 script=$(claude_rb script demo/check-diagrams <<'RUBY'

@@ -64,6 +64,74 @@ class UmlTest < Minitest::Test
     assert_equal [VALID_CLASS, VALID_SEQUENCE], ClaudeRuby::Uml.blocks(text)
   end
 
+  def test_blocks_removes_the_indentation_of_the_fence_and_keeps_the_rest
+    ["   ", "      ", "\t"].each do |indentation|
+      text = "1. Shapes:\n\n#{markdown(VALID_CLASS, VALID_SEQUENCE).gsub(/^(?=.)/, indentation)}"
+      assert_equal [VALID_CLASS, VALID_SEQUENCE], ClaudeRuby::Uml.blocks(text), indentation.inspect
+    end
+  end
+
+  def test_blocks_finds_indented_and_other_fences_in_order
+    text = "- A:\n  ```mermaid\n  graph TD\n  ```\n\n```mermaid\n#{VALID_CLASS}```\n"
+    assert_equal ["graph TD\n", VALID_CLASS], ClaudeRuby::Uml.blocks(text)
+  end
+
+  def test_blocks_keeps_lines_without_the_indentation_of_the_fence
+    assert_equal ["graph TD\n\n  A --> B\n  B --> C\n"], ClaudeRuby::Uml.blocks("    ```mermaid\n    graph TD\n\n  A --> B\n      B --> C\n    ```\n")
+    assert_equal ["\tmindmap\n\t\troot\n"], ClaudeRuby::Uml.blocks("    ```mermaid\n\tmindmap\n\t\troot\n    ```\n")
+  end
+
+  def test_blocks_ends_an_indented_fence_at_the_next_backticks
+    ["", " ", "     ", "\t"].each do |indentation|
+      assert_equal ["graph TD\n", VALID_CLASS], ClaudeRuby::Uml.blocks("  ```mermaid\n  graph TD\n#{indentation}```\n\n#{markdown(VALID_CLASS)}"), indentation.inspect
+    end
+  end
+
+  def test_blocks_keeps_indented_backticks_in_a_fence_at_the_start_of_a_line
+    assert_equal ["graph TD\n  ```\n  ```mermaid\n"], ClaudeRuby::Uml.blocks("```mermaid\ngraph TD\n  ```\n  ```mermaid\n```\n")
+  end
+
+  def test_blocks_finds_the_diagram_after_an_indented_fence_without_an_end
+    ["", "  "].each do |indentation|
+      text = "- A:\n\n  ```mermaid\n  graph TD\n\n#{markdown(VALID_CLASS).gsub(/^(?=.)/, indentation)}"
+      assert_equal [VALID_CLASS], ClaudeRuby::Uml.blocks(text), indentation.inspect
+    end
+  end
+
+  def test_blocks_accepts_blanks_after_the_backticks_and_no_final_newline
+    ["  ```mermaid \t\n  A\n  ```\n", "  ```mermaid\n  A\n  ``` \t\n", "  ```mermaid\n  A\n  ```"].each do |text|
+      assert_equal ["A\n"], ClaudeRuby::Uml.blocks(text), text.inspect
+    end
+  end
+
+  def test_blocks_keeps_an_empty_diagram_at_the_end
+    assert_equal [""], ClaudeRuby::Uml.blocks("```mermaid\n```")
+  end
+
+  def test_each_pattern_for_fences_searches_in_linear_time
+    [ClaudeRuby::Uml::FLUSH_FENCE, ClaudeRuby::Uml::INDENTED_FENCE].each { |pattern| assert Regexp.linear_time?(pattern), pattern.inspect }
+  end
+
+  # Quadratic time takes more than ten seconds here, and linear time less than one.
+  def test_blocks_takes_linear_time_for_open_fences_between_indented_ones
+    text = "```mermaid\nA\n  ```mermaid\n  B\n  ```\n" * 8000
+    start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal 8000, ClaudeRuby::Uml.blocks(text).size
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - start, :<, 5
+  end
+
+  def test_check_reviews_an_indented_class_diagram
+    path = file("a.md", "- Shapes:\n\n#{"```mermaid\nclassDiagram\n  A ..> B\n  B ..> A\n```\n".gsub(/^/, "  ")}")
+    error = assert_raises(ClaudeRuby::Uml::DesignError) { ClaudeRuby::Uml.check([path], renderer: FakeRenderer) }
+    assert_match(/a\.md, diagram 1: .*cycle/, error.message)
+  end
+
+  def test_run_names_an_indented_diagram_that_fails
+    path = file("a.md", "- Shapes:\n\n  ```mermaid\n  BROKEN\n  ```\n")
+    error = assert_raises(ClaudeRuby::Uml::RenderError) { ClaudeRuby::Uml.run([path], renderer: FakeRenderer) }
+    assert_match(/a\.md, diagram 1: Parse error/, error.message)
+  end
+
   def test_mmd_file_is_one_diagram
     path = file("a.mmd", VALID_CLASS)
     assert_equal [VALID_CLASS], ClaudeRuby::Uml.diagrams(path)

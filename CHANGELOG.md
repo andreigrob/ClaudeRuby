@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.2
+
+- `Uml.check`, `Uml.run` and `Uml.blocks` also read Mermaid fences that are indented, as under a list item, and remove the indentation of the fence from the diagram. Before, such a diagram was skipped without a message, so a file whose diagrams pass can now have a finding.
+
 ## 0.15.1
 
 - The check `private` asks GitHub over the REST API, so it also works where the GraphQL API is refused, such as in a sandbox. It names the host of the address, and refuses an address that is not one of a GitHub repository, such as a folder, an `http://` address, or another port of `https://` than 443.
