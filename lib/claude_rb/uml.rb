@@ -10,13 +10,26 @@ require_relative "uml/labels"
 # and reviews class diagrams for dependency cycles and size limits.
 module ClaudeRuby
   module Uml
-    FENCE = /^```mermaid[ \t]*\n(.*?)^```[ \t]*$/m #: Regexp
+    # A fence at the start of a line ends at the next backticks at the start of a line.
+    FLUSH_FENCE = /^```mermaid[ \t]*\n(.*?)^```[ \t]*$/m #: Regexp
+    # An indented fence, as under a list item, ends at the next line of backticks, however deep. Its body has no other
+    # opening line, so a fence without an end hides no later diagram. The blanks are matched before the lookahead, because
+    # Ruby has no linear search for a lookahead with a repeat in it.
+    INDENTED_FENCE = /^([ \t]+)```mermaid[ \t]*\n((?:[ \t]*+(?!```mermaid).*\n)*?)[ \t]*```[ \t]*$/ #: Regexp
 
-    # The diagram bodies of the ```mermaid fences in Markdown text. O(n) in the text length.
+    # The diagram bodies of the ```mermaid fences in Markdown text. The indentation of a fence is removed from each line
+    # that starts with it. Indented fences are searched only between the others: one pattern for both would search the
+    # rest of the text again after each match. O(n) in the text length.
     #: (String text) -> Array[String]
     def self.blocks(text)
-      text.scan(FENCE).flatten
+      text.split(FLUSH_FENCE, -1).each_slice(2).flat_map { |between, body| indented_blocks(between.to_s) + [body].compact }
     end
+
+    #: (String text) -> Array[String]
+    def self.indented_blocks(text)
+      text.scan(INDENTED_FENCE).map { |indentation, body| body.to_s.gsub(/^#{indentation}/, "") }
+    end
+    private_class_method :indented_blocks
 
     # A .mmd file is one diagram; any other file holds diagrams in ```mermaid fences.
     #: (String path) -> Array[String]
