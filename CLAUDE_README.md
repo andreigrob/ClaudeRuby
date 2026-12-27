@@ -167,6 +167,7 @@ push:
   base: origin/develop
 sync:
   message: "docs: update {files}"
+  remote: merge
 text:
   crlf: keep
   lock_timeout: 60
@@ -181,12 +182,13 @@ uml:
 | `commit: types` | none | Subject types that are allowed next to the standard ones. |
 | `commit: subject_limit` | `72` | The most characters of a subject. |
 | `draft: rules` | `first_person`, `attribution`, `placeholder` | The text rules for drafts that are read from a file. |
-| `push: base` | none | The branch that a change is compared with; without it, the default branch of the remote. See "Push". |
+| `push: base` | none | The branch that a change is compared with; without it, the default branch of the remote. See "Push". For a backup, the branch whose commits count as published. |
 | `push: checks` | `secrets` | What must pass before a push of `claude_rb push`. |
 | `push: reviewers` | none | Who must have reviewed a change, for the check `reviews`. |
-| `push: review_folder` | none | The folder of the reports, for the check `reviews`; it can be relative to the repository. |
+| `push: review_folder` | none | The folder of the reports, for the check `reviews`, or a pattern of several; it can be relative to the repository. |
 | `sync: message` | `Update {files}` | The commit subject; see "Sync". |
 | `sync: checks` | `secrets` | What must pass before a push; see "Sync". |
+| `sync: remote` | `refuse` | When others have pushed: `refuse`, or `merge` their commits. |
 | `text: crlf` | `refuse` | An edit of a CRLF file: `refuse`, or `keep` its newlines. |
 | `text: lock_timeout` | `30` | The most seconds that an edit waits for another edit of the same file. |
 | `uml: members` | `7` | The most public members of one type. |
@@ -378,17 +380,21 @@ A repository chooses its settings in `.claude_rb.yml`; every setting is optional
 sync:
   message: "docs: update {files}"
   checks: [secrets, private]
+  remote: merge
 ```
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `message` | `Update {files}` | The commit subject. `{files}` is the path of a single changed file, or a count such as `3 files`; the paths are the body. |
 | `checks` | `[secrets]` | What must pass before anything is committed or pushed; `[]` for no check. |
+| `remote` | `refuse` | When others have pushed: `refuse` fails the push, and `merge` merges their commits first. |
 
 - `secrets` refuses an outgoing line shaped like a secret, and names its place and the rule, never the value. `Secrets.findings(text)` holds the shapes: tokens of GitHub, Anthropic, AWS, Google, Slack and RubyGems, JSON web tokens, private keys, passwords in URLs, and literal password values with a digit. It reads the changed lines, also of files that Git treats as binary, what a merge commit adds by itself, the messages and headers of the commits, and the names of new files. In a renamed file it reads the lines that change, or the whole file when one commit moves and edits more than 1000 files. It cannot find a secret of another shape, one in a compressed file, one in a commit that the deprecated file `.git/info/grafts` hides, or one that a hook of Git sends by itself, such as a file of Git LFS. The push sends the branch alone: no tags and no submodules, whatever the settings of Git say. With `push.recurseSubmodules`, it is refused when a submodule commit is on no remote, as with `check`.
 - `private` refuses a GitHub repository that is not private, and names its address without a user name or password; it needs the GitHub CLI, `gh`.
-- When a check refuses, or cannot answer, every change stays in the folder, unstaged.
-- The push is never forced: when the remote has moved, it fails, and the remote keeps its commits. A commit that could not be pushed goes out with the next run. Without a change and without such a commit, nothing uses the network.
+- When a check refuses a change, or cannot answer, the change stays in the folder, unstaged. With `remote: merge`, a refusal after the merge leaves the change and the merge committed and not pushed.
+- The push is never forced: when the remote has moved, it fails, and the remote keeps its commits. A commit that could not be pushed goes out with the next run. Without a change and without such a commit, nothing uses the network, unless the setting is `remote: merge`.
+- With `remote: merge`, which needs Git 2.38, several computers can share a folder. Each run commits, merges what the others pushed, checks everything that it will send, and pushes. A run without a change gets the commits of the others too. The merge is tried first without changing a file. When it has a conflict, the change stays committed and is not pushed, and the message names the files: run `git merge`, resolve the conflict and commit. The same holds when others added a file where an ignored file of this folder is, which a merge of Git would replace, and when they changed the commit of a submodule that is checked out here, because a merge does not update its folder. The merge runs none of the hooks for merges and commits, and signs its commit when `commit.gpgSign` is set. It is refused for a changed file that is marked `assume-unchanged` or `skip-worktree`, which `git status` does not show: save its text, run `git update-index --no-assume-unchanged --no-skip-worktree FILE`, and run it again. A merge that stops, for example at a full disk, is taken back with copies of the old files. A text that nobody can explain, such as one saved in that moment, is not deleted: it moves into a folder `claude_rb-*` of the Git folder, which the message names; after an interrupt with Ctrl-C, look for it there. When the program is ended while Git changes the files, that folder still holds the old ones, and the next run commits what it finds as a change made here: look at `git status` before it.
+- Two runs in one folder wait for each other, as two edits of one file do: for at most `text: lock_timeout` seconds, 30 by default, and then the second one fails.
 - A folder that is not ready is refused before anything changes: no repository, a folder inside a larger repository, an unfinished merge or rebase, no branch, no upstream, or no Git identity. `Repository::Error` says how to fix it.
 - The command prints a refusal on one line of the error output, and exits with status 1.
 
@@ -406,6 +412,33 @@ To run it without a person, call the command from anything that runs commands:
   }
 }
 ```
+
+## Backup
+
+`claude_rb backup FOLDER REMOTE` copies the unfinished work of a repository to a remote, such as a private one next to a public one. It changes no branch, no index and no file of the clone:
+
+```sh
+git -C path/to/repository remote add store ADDRESS # once
+claude_rb backup path/to/repository store
+```
+
+```ruby
+require "claude_rb"
+
+ClaudeRuby::Backup.new("path/to/repository", "store").run # the names of the branches on the remote
+```
+
+| On the remote | Content |
+|---|---|
+| `BRANCH` | Every local branch, under its name. |
+| `detached/WORKTREE` | The commits of a worktree without a branch, when neither a local branch nor the base has them. After a move to other commits, a joining commit keeps the earlier ones. |
+| `wip/WORKTREE` | The uncommitted changes of a worktree, with untracked files and without ignored ones, as a commit on its `HEAD`. |
+
+- `WORKTREE` is the folder name of the worktree, with `-` for what a branch name cannot hold, such as the dot of `.notes`. Two copies with one name are refused, and so is a local branch named `wip` or `detached` beside such copies.
+- A later copy in `wip/` or `detached/` has the earlier one as a parent, so it extends it. Without a new change there is no new commit. The branch stays on the remote after the changes are committed; delete it there when it is not needed.
+- No push is forced. A branch that was rebased or amended after the last backup is refused by the remote and named, and so is a worktree that cannot be read or copied. The other branches still go out.
+- The checks are those of `sync:`, by default `secrets`. They read everything that REMOTE does not have now. For a clone with a long published history, name a branch of another remote whose commits count as published, as the last `git fetch` showed them: `push: base: origin/main` in `.claude_rb.yml`, or `Backup.new(folder, remote, base: "origin/main")`. Name only a base that everyone who reads REMOTE may read.
+- It works in every state of a worktree, also in an unfinished merge. It does not copy a stash, the files of a repository inside the worktree, such as a submodule or another clone (back that one up by itself), or changes of files that are marked `skip-worktree` or `assume-unchanged`. It needs Git 2.36. For a clone made with `--separate-git-dir`, start it in the clone, not in a linked worktree: Git does not know there where the clone is, and the backup ends with an error that names it.
 
 ## Push
 
@@ -442,6 +475,7 @@ push:
 - The base is a branch of a remote, such as `origin/main`. A local branch is refused, because it can hold commits that no check has seen. A push sends the branch alone: no tags and no submodules.
 - A review covers the difference to the base. A file that one commit adds and a later one removes is not part of it, though the push sends it; `secrets` reads it. The commits of the base count as published, as the last `git fetch` showed them, also when the base is on another remote than the push: name a base that everyone who reads the push may read.
 - Keep the reports outside the repository, or in an ignored folder: a report that is committed changes the ID that it names. A new report sets older answers aside, so its findings need new ones.
+- `review_folder` can be a pattern of `Dir.glob`, such as `../items/*/reviews` or `../{,items/*/}reviews`, when each piece of work keeps its reports in a folder of its own. The reports of one change and their answers belong in one of these folders.
 - A push with force, and the deletion of a remote branch, are not offered: run `git` for them.
 - `Push#tag` works without a checked-out branch. Its commit must be on a branch at every address of the remote, and the checks read the message of the tag. It needs no review, because the reviews belong to the push of the branch.
 - The check shows that the reports exist, not that they are right.
@@ -566,6 +600,41 @@ bundle exec rake docs
 ```
 
 <!-- signatures:begin -->
+### Backup
+
+```rbs
+Backup#run: () -> Array[String]
+```
+
+- `Backup#run`: Pushes the copies, never forced, and returns the names of their branches on the remote.
+
+### Backup::Copies
+
+```rbs
+Backup::Copies#outgoing_lines: () -> Array[[String, String]]
+Backup::Copies#learn_published: () -> bool
+Backup::Copies#push: () -> Array[String]
+```
+
+- `Backup::Copies#outgoing_lines`: Every line that the backup would send, without what the remote has now and without the commits of the base.
+- `Backup::Copies#push`: Pushes every branch, never forced, and returns their names.
+
+### Backup::Files
+
+```rbs
+Backup::Files#tree: (except: Array[String]) -> String
+```
+
+- `Backup::Files#tree`: The tree of all files as they are now, also untracked ones, without ignored ones and without the folders of `except`.
+
+### Backup::Worktree
+
+```rbs
+Backup::Worktree#name: () -> String
+```
+
+- `Backup::Worktree#name`: The name of its folder, as a part of a branch name.
+
 ### Branch
 
 ```rbs
@@ -617,12 +686,12 @@ Cli.run: (Array[String] argv, ?err: _Output) -> Integer
 ### Command
 
 ```rbs
-Command.capture: (*String command, ?chdir: String, ?input: String) -> String
-Command.bytes: (*String command, ?chdir: String, ?input: String) -> String
+Command.capture: (*String command, ?chdir: String, ?input: String, ?env: Hash[String, String]) -> String
+Command.bytes: (*String command, ?chdir: String, ?input: String, ?env: Hash[String, String]) -> String
 Command.combined: (*String command) -> [String, Integer?]
 ```
 
-- `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF; `input` goes to its standard input.
+- `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF; `input` goes to its standard input, and `env` adds variables to its environment.
 - `Command.bytes`: The standard output of `command` as it is, in binary: for output that can hold any encoding.
 - `Command.combined`: The standard output and error output of `command` in one text, in the order it printed them, in UTF-8 and LF, and its exit status: for programs whose failure is a result.
 
@@ -758,6 +827,16 @@ Mutant.run: [T] (Array[Change] changes) { () -> T } -> T
 
 - `Mutant.run`: Applies every change in one all-or-nothing edit, yields, and returns the block's value.
 
+### Originals
+
+```rbs
+Originals#same?: (String path) -> bool
+Originals#restore: () { (String path) -> boolish } -> Array[String]
+```
+
+- `Originals#same?`: Whether the folder has at the path what was copied: nothing, a folder, or a file of the same kind, mode and content.
+- `Originals#restore`: Puts back everything that has changed since, and returns the paths to look at: of files that were moved away, and of those that cannot be put back.
+
 ### PR
 
 ```rbs
@@ -782,12 +861,16 @@ PR#resolve: (Thread thread) -> String
 Path.from: (_ToS) -> String
 Path.target: (String path) -> String
 Path.bytes: (String path) -> String?
+Path.entry: (String root, String path) -> File::Stat?
+Path.file?: (String root, String path) -> bool
 Path.identity: (String path) -> String
 Path.same?: (String path, String other) -> bool
 ```
 
 - `Path.target`: The file that a path names, through every link and by its full name; the path itself when there is no such file.
 - `Path.bytes`: The bytes of the file, or nil when there is no such file.
+- `Path.entry`: What a folder has at a path inside it, also a link to nothing; nil when nothing is there, or only behind a link, because that belongs to another folder.
+- `Path.file?`: Whether a folder has a file, or a link to anything, at a path inside it.
 - `Path.identity`: A name that every path to a file gives: the number of its folder on the disk, and its name there in lower case.
 - `Path.same?`: Whether two paths name one file; two paths without a file are the same only when they are equal.
 
@@ -829,6 +912,7 @@ Repository#stage: () -> Array[String]
 Repository#unstage: () -> void
 Repository#commit: (String message) -> void
 Repository#push: () -> void
+Repository#merge_upstream: () -> void
 Repository#unsent?: () -> bool
 Repository#outgoing_lines: () -> Array[[String, String]]
 Repository#learn_published: () -> bool
@@ -837,6 +921,7 @@ Repository#remote_urls: () -> Array[String]
 
 - `Repository#stage`: Stages every change that .gitignore allows, and returns the changed paths.
 - `Repository#push`: Pushes the branch to its upstream, never forced.
+- `Repository#merge_upstream`: Gets what others pushed to the upstream and merges it.
 - `Repository#unsent?`: Whether a commit waits to be pushed.
 - `Repository#outgoing_lines`: Every line that a push of the staged changes would send, with its place: the staged lines, and those of each commit that waits, also when a later one removed them, with the messages and the names of new files.
 - `Repository#learn_published`: Learns which commits others have pushed, so that outgoing_lines leaves them out.
@@ -845,14 +930,18 @@ Repository#remote_urls: () -> Array[String]
 ### Reviews
 
 ```rbs
+Reviews.missing: (String folder, String change, Array[String] reviewers, ?base: String) -> Array[String]
 Reviews#check_reviewers: (Array[String] names) -> void
 Reviews#save: (String change, String reviewer, String text) -> String
 Reviews#missing: (String change, Array[String] reviewers) -> Array[String]
+Reviews#needs: (String change, Array[String] reviewers) -> Hash[String, String]
 ```
 
+- `Reviews.missing`: What a change still needs, as `missing` says it, in the folder that holds most of its reports: `folder` can be a pattern of Dir.glob, such as `items/*/reviews`.
 - `Reviews#check_reviewers`: Raises Error for names that cannot each have a report of their own.
 - `Reviews#save`: Keeps the report of a reviewer, in place of an earlier one for the same change, and returns its path.
 - `Reviews#missing`: What a change still needs, in words: a report of each reviewer, and the answers.
+- `Reviews#needs`: Each file that a change needs, with the words that say so while it is missing.
 
 ### Scripts
 
@@ -885,9 +974,11 @@ Signatures.fill: (String text, String generated) -> String
 ### Sync
 
 ```rbs
+Sync.checks: (Array[untyped]? names, Gh gh) -> Array[_SyncCheck]
 Sync#run: () -> Array[String]
 ```
 
+- `Sync.checks`: The named checks, or the default ones for nil.
 - `Sync#run`: Commits and pushes, and returns the committed paths.
 
 ### Sync::PrivateCheck
@@ -1073,7 +1164,7 @@ Words::Finding#to_s: () -> String
 
 ## Architecture
 
-`Config`, `Command`, `Lf` and `Path` are the base: `Config` reads the settings for every part that has some, and `Command` starts every external program. `Uml`, `Dotnet` and `Mutant` go through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit`, `Scripts` and `Sync`.
+`Config`, `Command`, `Lf` and `Path` are the base: `Config` reads the settings for every part that has some, and `Command` starts every external program. `Uml`, `Dotnet` and `Mutant` go through `Text`, and the `claude_rb` command (`Cli`) uses `Text`, `Commit`, `Scripts`, `Sync`, `Push` and `Backup`.
 
 `Text`: scripts call `Text`, which yields a `Buffer` to the edit block.
 
@@ -1233,7 +1324,8 @@ classDiagram
   %% layer Library: Sync
   %% layer Checks: Check, SecretCheck, PrivateCheck
   %% layer Repository: Repository
-  %% layer Base: Secrets, Command, Gh, Config
+  %% layer Base: Secrets, Command, Gh, Config, FileLock, Originals
+  %% allow members Repository: one method per step of a commit and its push, each a few Git commands
   class Cli {
     +run(argv, err)$ Integer
   }
@@ -1247,11 +1339,15 @@ classDiagram
   }
   class SecretCheck
   class PrivateCheck
+  class Originals {
+    +restore() Array
+  }
   class Repository {
     +stage() Array
     +unstage()
     +commit(message)
     +push()
+    +merge_upstream()
     +unsent?() Boolean
     +outgoing_lines() Array
     +remote_urls() Array
@@ -1274,7 +1370,11 @@ classDiagram
   Cli ..> Sync : runs
   Sync ..> Config : reads settings
   Sync ..> Check : asks each
-  Sync ..> Repository : commits and pushes
+  Sync ..> Repository : commits, merges and pushes
+  class FileLock {
+    +hold(paths)$ Object
+  }
+  Sync ..> FileLock : one run at a time
   Check <|.. SecretCheck
   Check <|.. PrivateCheck
   SecretCheck ..> Secrets : scans
@@ -1282,18 +1382,26 @@ classDiagram
   PrivateCheck ..> Repository : reads the addresses
   PrivateCheck ..> Gh : reads the visibility
   Repository ..> Command : runs git
+  Repository ..> Originals : takes a stop back
 ```
 
 ```mermaid
 flowchart TD
   ready{"folder ready?"} -- no --> refuse["raise Repository::Error, nothing changed"]
   ready -- yes --> stage["git add -A"]
-  stage --> work{"changes, or a waiting commit?"}
-  work -- no --> done["return the paths"]
-  work -- yes --> checks{"every check passes?"}
+  stage --> changed{"changes?"}
+  changed -- yes --> checks{"every check passes?"}
   checks -- no --> unstage["unstage, raise Sync::Error"]
   checks -- yes --> commit["commit the changes"]
-  commit --> push["git push, never forced"]
+  commit --> mode{"remote: merge?"}
+  changed -- no --> mode
+  mode -- yes --> merge["fetch, try the merge, merge; a conflict or an untracked file in the way: raise Repository::Error"]
+  mode -- no --> waiting{"a waiting commit?"}
+  merge --> waiting
+  waiting -- no --> done["return the paths"]
+  waiting -- yes --> again{"not checked since the fetch: every check passes?"}
+  again -- no --> unstage
+  again -- yes --> push["git push, never forced"]
   push --> done
 ```
 
@@ -1334,6 +1442,7 @@ classDiagram
   class Reviews {
     +save(change, reviewer, text) String
     +missing(change, reviewers) Array
+    +missing(folder, change, reviewers)$ Array
     +check_reviewers(names)
   }
   class Difference {
@@ -1378,6 +1487,60 @@ sequenceDiagram
     Branch->>Remote: git push --dry-run, what is still missing
     Branch-->>Caller: the commit ID, or Repository::Error when it differs
   end
+```
+
+`Backup`: `Copies` is the `Outgoing` with several branches, and `Files` gives the tree of the files of a worktree, through an index of its own.
+
+```mermaid
+classDiagram
+  %% layer Program: Cli
+  %% layer Library: Backup
+  %% layer Checks: Sync
+  %% layer Repository: Copies, Worktree, Files
+  %% layer Base: Outgoing, Repository, FileLock, Config
+  class Cli {
+    +run(argv, err)$ Integer
+  }
+  class Backup {
+    +run() Array
+  }
+  class Sync {
+    +checks(names, gh)$ Array
+  }
+  class Copies {
+    +outgoing_lines() Array
+    +learn_published() Boolean
+    +push() Array
+  }
+  class Worktree {
+    +folder String
+    +head String
+    +detached Boolean
+    +name() String
+  }
+  class Files {
+    +tree() String
+  }
+  class Outgoing {
+    <<abstract>>
+  }
+  class Repository
+  class FileLock {
+    +hold(paths)$ Object
+  }
+  class Config {
+    +for(path, name)$ Hash
+  }
+  Cli ..> Backup : runs
+  Backup ..> Sync : takes the checks
+  Backup ..> Copies : checks and pushes
+  Backup ..> FileLock : one run at a time
+  Backup ..> Config : reads settings
+  Copies ..> Worktree : lists
+  Copies ..> Files : reads the trees
+  Repository <|-- Outgoing
+  Repository <|-- Files
+  Outgoing <|-- Copies
 ```
 
 `Uml`: the `ClaudeRuby::Uml` facade renders through the `Mmdc` boundary, which tests replace with a fake renderer, and reviews through `Diagram` and `Review`.

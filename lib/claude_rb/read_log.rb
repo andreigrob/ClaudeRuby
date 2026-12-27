@@ -20,13 +20,14 @@ module ClaudeRuby
     end
 
     # The digest of what was read of the file, through this path or another one; nil when it was not read.
+    # Another thread can read a file meanwhile, so it searches a copy of the table.
     # O(1) time for the path that was read, else O(s) for the s files read that have the same name.
     #: (String path) -> Integer?
     def self.seen(path)
       reads = READS[name(path)]
       return if reads.nil?
 
-      reads.fetch(File.absolute_path(path)) { reads.find { |other, _| File.identical?(other, path) }&.last }
+      reads.fetch(File.absolute_path(path)) { reads.to_a.find { |other, _| File.identical?(other, path) }&.last }
     end
 
     #: (String bytes) -> Integer

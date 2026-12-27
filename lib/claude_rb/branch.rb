@@ -42,7 +42,7 @@ module ClaudeRuby
     # Every line of the commits that a push would send, with its place, without the commits of the base, which counts
     # as published.
     #: () -> Array[[String, String]]
-    def outgoing_lines = commit_lines(new_commits(@commit_id, published_heads, published: [*@base_commit]))
+    def outgoing_lines = commit_lines(new_commits([@commit_id], published_heads, published: [*@base_commit]))
 
     #: () -> bool
     def learn_published = fetch_unknown(published_heads)
@@ -81,14 +81,6 @@ module ClaudeRuby
       reference = "refs/remotes/#{@remote}/HEAD"
       name = git("for-each-ref", "--format=%(symref)", reference).strip
       name unless name.empty?
-    end
-
-    #: (String base) -> String
-    def base_commit(base)
-      name = ask("rev-parse", "--symbolic-full-name", "--verify", base, problem: "the base branch #{base} is not known; run git fetch")
-      raise Error, "#{@folder}: the base #{base} is not a branch of a remote#{"; name one such as #{@remote}/#{File.basename(base)}" if named_remote?}." unless name.start_with?("refs/remotes/")
-
-      ask("rev-parse", "--verify", "#{name}^{commit}", problem: "the base branch #{base} has no commit")
     end
 
     #: () -> String

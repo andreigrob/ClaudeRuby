@@ -13,37 +13,40 @@ module ClaudeRuby
     class Missing < Error; end
 
     # Raised when the program exits with a failure; the message names the command, its exit status and its
-    # error output, and `reason` is the error output alone.
+    # error output, `reason` is the error output alone, and `output` is what it printed before.
     class Failure < Error
       attr_reader :reason #: String
       attr_reader :status #: Integer?
+      attr_reader :output #: String
 
-      #: (String message, String reason, Integer? status) -> void
-      def initialize(message, reason, status)
+      #: (String message, String reason, Integer? status, ?String output) -> void
+      def initialize(message, reason, status, output = "")
         super(message)
         @reason = reason
         @status = status
+        @output = output
       end
     end
 
     # The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF; `input` goes to its
-    # standard input.
-    #: (*String command, ?chdir: String, ?input: String) -> String
-    def self.capture(*command, chdir: Dir.pwd, input: "")
-      text = bytes(*command, chdir:, input:).force_encoding(Encoding::UTF_8)
+    # standard input, and `env` adds variables to its environment.
+    #: (*String command, ?chdir: String, ?input: String, ?env: Hash[String, String]) -> String
+    def self.capture(*command, chdir: Dir.pwd, input: "", env: {})
+      text = bytes(*command, chdir:, input:, env:).force_encoding(Encoding::UTF_8)
       raise Error, "#{command.join(' ')}: the output is not valid UTF-8; use Command.bytes for another encoding." unless text.valid_encoding?
 
       Lf.lf(text)
     end
 
     # The standard output of `command` as it is, in binary: for output that can hold any encoding.
-    #: (*String command, ?chdir: String, ?input: String) -> String
-    def self.bytes(*command, chdir: Dir.pwd, input: "")
-      output, error, status = start(command, chdir) { Open3.capture3(*command, chdir:, stdin_data: Lf.lf(input), binmode: true) }
+    #: (*String command, ?chdir: String, ?input: String, ?env: Hash[String, String]) -> String
+    def self.bytes(*command, chdir: Dir.pwd, input: "", env: {})
+      program = [env, *command] #: Array[untyped]
+      output, error, status = start(command, chdir) { Open3.capture3(*program, chdir:, stdin_data: Lf.lf(input), binmode: true) }
       return output if status.success?
 
       reason = error.force_encoding(Encoding::UTF_8).scrub.strip
-      raise Failure.new("#{command.join(' ')} exited with status #{status.exitstatus}: #{reason}", reason, status.exitstatus)
+      raise Failure.new("#{command.join(' ')} exited with status #{status.exitstatus}: #{reason}", reason, status.exitstatus, output)
     end
 
     # The standard output and error output of `command` in one text, in the order it printed them, in UTF-8 and

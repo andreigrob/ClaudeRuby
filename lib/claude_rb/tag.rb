@@ -29,7 +29,7 @@ module ClaudeRuby
     def push
       heads = remote_heads
       fetch_unknown(heads) unless published?(heads)
-      raise Error, "#{@folder}: no branch of #{remote_name} has the commit of #{@name}; push the branch first#{missing_history}." unless published?(heads)
+      raise Error, "#{@folder}: no branch of #{remote_name} has the commit of #{@name}; #{["push the branch first", *missing_history].join(", or ")}." unless published?(heads)
 
       send_ref(@id, target)
       @id
@@ -37,26 +37,15 @@ module ClaudeRuby
 
     private
 
-    #: () -> String?
-    def current_branch
-      super
-    rescue Error
-      nil
-    end
-
     # A tag does not depend on the work tree.
-    #: () -> void
-    def check_operation = nil
+    #: () -> bool
+    def needs_branch? = false
 
     #: () -> String
     def target = "refs/tags/#{@name}"
 
-    # A shallow clone cannot tell whether a branch has an older commit.
-    #: () -> String
-    def missing_history = git("rev-parse", "--is-shallow-repository").strip == "true" ? ", or run git fetch --unshallow, because this clone lacks a part of the history" : ""
-
     #: (Hash[String, Array[String]] heads) -> bool
-    def published?(heads) = new_commits(@commit, heads).empty?
+    def published?(heads) = new_commits([@commit], heads).empty?
 
     #: (String id, String name) -> Array[[String, String]]
     def lines_of(id, name)

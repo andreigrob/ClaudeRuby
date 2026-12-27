@@ -8,13 +8,20 @@ module ClaudeRuby
     FILE = ".claude_rb.yml" #: String
 
     CRLF_MODES = %i[refuse keep].freeze #: Array[Symbol]
+    REMOTE_MODES = %i[refuse merge].freeze #: Array[Symbol]
+
+    # The kind of a setting that has one of a few values.
+    #: (Array[Symbol] modes) -> [String, ^(untyped) -> boolish]
+    def self.one_of(modes) = [modes.join(" or "), ->(value) { modes.map(&:to_s).include?(value) }]
+    private_class_method :one_of
 
     # The kinds of value: a description for the error message, and the test of a value.
     KINDS = {
       names: ["a list of names, such as [a, b]", ->(value) { value.is_a?(Array) && value.all?(String) }],
       text: ["text", ->(value) { value.is_a?(String) }],
       limit: ["a whole number above 0", ->(value) { value.is_a?(Integer) && value.positive? }],
-      crlf: [CRLF_MODES.join(" or "), ->(value) { CRLF_MODES.map(&:to_s).include?(value) }]
+      crlf: one_of(CRLF_MODES),
+      remote: one_of(REMOTE_MODES)
     }.freeze #: Hash[Symbol, [String, ^(untyped) -> boolish]]
 
     # Every setting, by section, with the kind of its value.
@@ -22,7 +29,7 @@ module ClaudeRuby
       "commit" => { "rules" => :names, "types" => :names, "subject_limit" => :limit },
       "draft" => { "rules" => :names },
       "push" => { "base" => :text, "checks" => :names, "reviewers" => :names, "review_folder" => :text },
-      "sync" => { "message" => :text, "checks" => :names },
+      "sync" => { "message" => :text, "checks" => :names, "remote" => :remote },
       "text" => { "crlf" => :crlf, "lock_timeout" => :limit },
       "uml" => { "members" => :limit, "dependencies" => :limit }
     }.freeze #: Hash[String, Hash[String, Symbol]]

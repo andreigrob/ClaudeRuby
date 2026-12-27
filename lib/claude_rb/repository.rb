@@ -1,4 +1,9 @@
+require "fileutils"
+require "tmpdir"
+require_relative "busy"
 require_relative "command"
+require_relative "originals"
+require_relative "path"
 
 module ClaudeRuby
   # The one boundary around `git` for a repository that is committed and pushed: a work tree on a branch with
@@ -21,6 +26,11 @@ module ClaudeRuby
     # What a push sends does not depend on the settings of the user: no tag and no submodule goes with the branch, because
     # no check has read them.
     PUSH = %w[push --no-follow-tags].freeze #: Array[String]
+    # Nor does what a fetch changes in the clone.
+    FETCH = %w[fetch -q --no-tags --no-prune --no-prune-tags --no-recurse-submodules --no-write-fetch-head].freeze #: Array[String]
+    SUBMODULE = "160000" #: String
+    # The most names that a message lists.
+    LISTED = 10 #: Integer
     # The values of push.recurseSubmodules with which Git looks for submodule commits that are on no remote.
     SUBMODULE_CHECKS = %w[check on-demand only].freeze #: Array[String]
 
@@ -29,7 +39,7 @@ module ClaudeRuby
     def initialize(folder)
       @folder = folder
       check_folder
-      check_operation
+      check_operation if needs_branch?
       @branch = current_branch #: String?
       check_commit
     end
@@ -49,11 +59,30 @@ module ClaudeRuby
 
     # Pushes the branch to its upstream, never forced.
     #: () -> void
-    def push = git(*PUSH, submodule_option, "-q", remote, "HEAD:#{git('config', "branch.#{@branch}.merge").strip}")
+    def push = git(*PUSH, submodule_option, "-q", remote, "HEAD:#{upstream_ref}")
+
+    # Gets what others pushed to the upstream and merges it. The merge is made without a file first, and its tree is then
+    # checked out: a conflict, or something that Git could not give back, is named, and nothing changes. `git merge` is not
+    # used, because it can stop half-way, and drops local changes of a file that is marked as unchanged. Every step uses the
+    # two commits that are read here, because another program can fetch or commit meanwhile. Needs Git 2.38.
+    #: () -> void
+    def merge_upstream
+      git(*FETCH, remote, upstream_ref)
+      ours, theirs = %w[HEAD @{upstream}].map { |name| git("rev-parse", name).strip } #: [String, String]
+      return unless commits?("#{ours}..#{theirs}")
+
+      tree = merged_tree(ours, theirs)
+      changes = changes_between(ours, tree)
+      check_submodules(changes)
+      check_untracked(changes)
+      merged = commits?("#{theirs}..#{ours}") ? merge_commit(tree, ours, theirs) : theirs
+      check_out(ours, tree, changes)
+      git("update-ref", "-m", "merge: the commits of others", "HEAD", merged, ours)
+    end
 
     # Whether a commit waits to be pushed.
     #: () -> bool
-    def unsent? = git("rev-list", "--count", "@{upstream}..HEAD").to_i.positive?
+    def unsent? = commits?("@{upstream}..HEAD")
 
     # Every line that a push of the staged changes would send, with its place: the staged lines, and those of
     # each commit that waits, also when a later one removed them, with the messages and the names of new files.
@@ -75,8 +104,19 @@ module ClaudeRuby
 
     private
 
+    #: (String range) -> bool
+    def commits?(range) = git("rev-list", "--count", range).to_i.positive?
+
+    # Whether the work depends on a checked-out branch, and on no operation being unfinished.
+    #: () -> bool
+    def needs_branch? = true
+
     #: () -> String?
-    def current_branch = ask("symbolic-ref", "HEAD", problem: "no branch is checked out; run git switch BRANCH").delete_prefix("refs/heads/")
+    def current_branch
+      ask("symbolic-ref", "HEAD", problem: "no branch is checked out; run git switch BRANCH").delete_prefix("refs/heads/")
+    rescue Error
+      raise if needs_branch?
+    end
 
     #: () -> void
     def check_folder
@@ -97,13 +137,145 @@ module ClaudeRuby
 
     #: () -> void
     def check_operation
+      unfinished = operation
+      raise Error, "#{@folder}: a #{unfinished} is not finished; continue or abort it first." if unfinished
+    end
+
+    # The unfinished operation, or nil.
+    #: () -> String?
+    def operation
       git_folder = git("rev-parse", "--absolute-git-dir").strip
-      _, operation = OPERATIONS.find { |name, _| File.exist?(File.join(git_folder, name)) }
-      raise Error, "#{@folder}: a #{operation} is not finished; continue or abort it first." if operation
+      OPERATIONS.find { |name, _| File.exist?(File.join(git_folder, name)) }&.last
+    end
+
+    # The tree that a merge of the two commits gives.
+    #: (String ours, String theirs) -> String
+    def merged_tree(ours, theirs)
+      git("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs).delete_suffix("\0")
+    rescue Command::Failure => error
+      raise unless error.status == 1
+
+      files = error.output.dup.force_encoding(Encoding::UTF_8).scrub.split("\0").drop(1).uniq
+      raise Error, "#{@folder}: the changes of others conflict with the ones here in #{listed(files)}; the ones here are committed and not pushed. " \
+                   "Run git merge, resolve the conflict and commit."
+    end
+
+    # What changes between two trees: for each path the two modes, the two IDs and the letter of the change.
+    #: (String before, String after) -> Array[[Array[String], String]]
+    def changes_between(before, after)
+      git("diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", before, after).split("\0")
+        .each_slice(2).map { |state, path| [state.to_s.split, path.to_s] }
+    end
+
+    # A merge leaves the folder of a submodule as it is, and the next run would send that as a change made here.
+    #: (Array[[Array[String], String]] changes) -> void
+    def check_submodules(changes)
+      moved = changes.filter_map { |state, path| path if state.take(2).any? { |mode| mode.end_with?(SUBMODULE) } && entry("#{path}/.git") }
+      return if moved.empty?
+
+      raise Error, "#{@folder}: others moved or removed the submodule #{listed(moved)}. The changes here are committed and not pushed. Run git merge. Then run " \
+                   "git submodule update for one that moved, or move the folder of a removed one away, and run this again."
+    end
+
+    # Raises Error when a file that the merge adds would take the place of another one, which Git ignores or knows under a
+    # name in other letter case. Files are compared by their identity on the disk. O(n) time in the files that the merge
+    # adds or removes.
+    #: (Array[[Array[String], String]] changes) -> void
+    def check_untracked(changes)
+      tracked = changes.filter_map { |state, path| identity(path) if state.last == "D" }.to_set # also at a new letter case
+      in_the_way = changes.flat_map { |state, path| state.last == "A" ? files_at(path) : [] }.uniq.reject { |path| tracked.include?(identity(path)) }
+      return if in_the_way.empty?
+
+      raise Error, "#{@folder}: others added a file in the place of another one here: #{listed(in_the_way)}. Git ignores the one here, or its name " \
+                   "differs only in letter case. The changes here are committed and not pushed; rename one of the two, and run this again."
+    end
+
+    #: (Array[String] names) -> String
+    def listed(names) = names.take(LISTED).join(", ") + (names.size > LISTED ? " and #{names.size - LISTED} more" : "")
+
+    # The files that a new file would replace: at its path, in the place of one of its folders, or below it.
+    #: (String path) -> Array[String]
+    def files_at(path)
+      parts = path.split("/")
+      above = parts.each_index.map { |index| parts.take(index + 1).join("/") }.select { |name| file?(name) }
+      return above unless entry(path)&.directory?
+
+      above + Dir.glob("**/*", File::FNM_DOTMATCH, base: File.join(@folder, path)).map { |name| "#{path}/#{name}" }.select { |name| file?(name) }
+    end
+
+    # Whether a file, or a link to anything, is at the path.
+    #: (String path) -> bool
+    def file?(path) = Path.file?(@folder, path)
+
+    # The number of a file on its disk, or nil without a file.
+    #: (String path) -> Array[Integer]?
+    def identity(path) = entry(path)&.then { |stat| [stat.dev, stat.ino] }
+
+    #: (String path) -> File::Stat?
+    def entry(path) = Path.entry(@folder, path)
+
+    # A commit that joins both, signed when the settings ask for that.
+    #: (String tree, String ours, String theirs) -> String
+    def merge_commit(tree, ours, theirs)
+      signature = setting("commit.gpgSign", "--type=bool") == "true" ? ["-S"] : [] #: Array[String]
+      git("commit-tree", *signature, tree, "-p", ours, "-p", theirs, "-F", "-", input: "Merge branch '#{upstream_ref.delete_prefix('refs/heads/')}'").strip
+    end
+
+    # Changes the files and the index from one tree to the other, as `git pull` does. The first run of Git writes nothing:
+    # it compares every file, and refuses when one has changes. The removed files are deleted here, because Git goes on when
+    # it cannot delete one, and the next run would send it as a new file. After a stop, for example at a full disk or a
+    # file that another program holds open, the old files are put back. O(n) time in the size of the changed files.
+    #: (String before, String after, Array[[Array[String], String]] changes) -> void
+    def check_out(before, after, changes)
+      states = changes.to_h { |state, path| [path, state] }
+      removed, written = states.keys.partition { |path| states.fetch(path).last == "D" }
+      store = Dir.mktmpdir("claude_rb-", File.expand_path(git("rev-parse", "--git-dir").strip, @folder))
+      originals = Originals.new(@folder, store, written + removed) # a new letter case goes away before the old one comes back
+      update = ["-m", "-u", "--no-recurse-submodules", before, after]
+      git("read-tree", "-n", *update)
+      started = originals
+      removed.each do |path|
+        Busy.retry do # looks again before each try, because the program that holds the file can save it
+          raise Error, "#{@folder}: #{path} was changed during the merge." unless originals.same?(path)
+
+          File.delete(File.join(@folder, path)) if file?(path)
+        end
+      end
+      late = written.select { |path| states.fetch(path).last == "A" && file?(path) } # Git replaces an ignored file
+      raise Error, "#{@folder}: #{listed(late)} was added here and by others during the merge." if late.any?
+
+      git("read-tree", *update)
+      started = nil
+    rescue SystemCallError => error
+      raise Error, "#{@folder}: a file that others changed cannot be exchanged here (#{error.message}). The changes here are committed and not pushed; " \
+                   "run this again when the file can be changed."
+    ensure
+      left = started ? started.restore { |path| from_change?(path, states.fetch(path)) } : [] #: Array[String]
+      FileUtils.rm_rf(store) if store && left.empty?
+      if left.any? && (stop = $!).is_a?(StandardError) # an interrupt goes on as it is
+        raise Error, "#{@folder}: the merge was stopped (#{stop.message.strip}). Look at #{listed(left)}: the folder #{store} has in `found` the text " \
+                     "that was there, and in `old` copies of the files from before."
+      end
+    end
+
+    # Whether the file is from the stopped change: it has the new content, or its beginning, as a full disk leaves it.
+    #: (String path, Array[String] state) -> bool
+    def from_change?(path, state)
+      return false if state.last == "D"
+
+      file = File.join(@folder, path)
+      return git_bytes("cat-file", "blob", state.fetch(3)) == File.readlink(file).b if File.symlink?(file)
+
+      git_bytes("cat-file", "--filters", "--path=#{path}", state.fetch(3)).start_with?(File.binread(file))
+    rescue Command::Failure, SystemCallError
+      false
     end
 
     #: () -> String
     def remote = git("config", "branch.#{@branch}.remote").strip
+
+    #: () -> String
+    def upstream_ref = git("config", "branch.#{@branch}.merge").strip
 
     # The addresses that a push goes to. Git also accepts an address in place of the name of a remote.
     #: () -> Array[String]
@@ -245,8 +417,8 @@ module ClaudeRuby
       raise Error, "#{@folder}: #{problem}#{reason}."
     end
 
-    #: (*String arguments, ?input: String) -> String
-    def git(*arguments, input: "") = without_password { Command.capture(*command(arguments), chdir: @folder, input:) }
+    #: (*String arguments, ?input: String, ?env: Hash[String, String]) -> String
+    def git(*arguments, input: "", env: {}) = without_password { Command.capture(*command(arguments), chdir: @folder, input:, env:) }
 
     # For output that can hold any encoding, such as the lines of a file or the name of a branch.
     #: (*String arguments, ?input: String) -> String
@@ -257,7 +429,7 @@ module ClaudeRuby
     def without_password
       yield
     rescue Command::Failure => error
-      raise Command::Failure.new(error.message.gsub(CREDENTIALS, ""), error.reason.gsub(CREDENTIALS, ""), error.status), cause: nil
+      raise Command::Failure.new(error.message.gsub(CREDENTIALS, ""), error.reason.gsub(CREDENTIALS, ""), error.status, error.output), cause: nil
     rescue Command::Error => error
       raise error.class, error.message.gsub(CREDENTIALS, ""), cause: nil
     end

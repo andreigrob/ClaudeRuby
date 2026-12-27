@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.0
+
+- `claude_rb sync` merges what others pushed, with the setting `sync: remote: merge` or `Sync.new(folder, remote: :merge)`, so several computers can share a folder. A run without a change gets their commits too. The merge is tried first without changing a file: a conflict, an ignored file where others added one, or a submodule that others moved is named, and the change stays committed and unpushed. It needs Git 2.38. The default, `refuse`, fails the push as before.
+- Two runs of `claude_rb sync` in one folder wait for each other, for at most `text: lock_timeout` seconds.
+- `claude_rb backup FOLDER REMOTE` and `Backup.new(folder, remote).run` push every local branch, the own commits of detached worktrees, and the uncommitted changes of every worktree to a remote, never forced, when the checks of `sync:` pass. The clone stays as it is. The commits of `push: base:` count as published. It needs Git 2.36.
+- `push: review_folder` can be a pattern of `Dir.glob`, for reports that lie in several folders. An existing folder is taken by its name, as before.
+- `Command.capture` and `Command.bytes` take `env:`, variables for the program, and `Command::Failure#output` is what a failed program printed.
+- A thread that reads a file no longer fails while another one writes a file of the same name ("can't add a new key into hash during iteration").
+
 ## 0.14.0
 
 - `claude_rb push FOLDER` and `Push.new(folder).run` push the commits of a branch to the branch of the same name, never forced, and compare the commit ID on the remote with the one sent. `push:` in `.claude_rb.yml` sets the base, a branch of a remote, and the checks; the default check is `secrets`.

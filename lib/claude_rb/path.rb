@@ -26,6 +26,22 @@ module ClaudeRuby
       nil
     end
 
+    # What a folder has at a path inside it, also a link to nothing; nil when nothing is there, or only behind a link, because
+    # that belongs to another folder. O(d) time for d folders in the path.
+    #: (String root, String path) -> File::Stat?
+    def self.entry(root, path)
+      *above, _name = path.split("/")
+      return if above.each_index.any? { |index| File.symlink?(File.join(root, *above.take(index + 1))) }
+
+      File.lstat(File.join(root, path))
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      nil
+    end
+
+    # Whether a folder has a file, or a link to anything, at a path inside it.
+    #: (String root, String path) -> bool
+    def self.file?(root, path) = entry(root, path)&.directory? == false
+
     # A name that every path to a file gives: the number of its folder on the disk, and its name there in lower case.
     # Paths to one folder can differ by links, letter case, a share or a short name; its number does not. Two files
     # can have the same name, on two disks or in other case; File.identical? tells them apart.

@@ -6,7 +6,6 @@ module ClaudeRuby
   class Outgoing < Repository
     # The flag of `git push --porcelain` for a remote branch or tag that already is what the push would send.
     UP_TO_DATE = "=" #: String
-    FETCH = %w[fetch -q --no-tags --no-prune --no-prune-tags --no-recurse-submodules --no-write-fetch-head --stdin].freeze #: Array[String]
 
     #: (String folder) -> void
     def initialize(folder)
@@ -31,25 +30,34 @@ module ClaudeRuby
     #: (String source, String target) -> void
     def send_ref(source, target)
       git(*PUSH, submodule_option, "-q", @remote, "#{source}:#{target}")
-      other = push_states("#{source}:#{target}").reject { |state| state.start_with?(UP_TO_DATE) }
+      other = missing_states("#{source}:#{target}")
       raise Error, "#{@folder}: after the push, #{remote_name} does not have #{source} at #{target}: #{other.join('; ')}." unless other.empty?
     end
 
-    # What a push would still change, one line per address. The "+" makes Git report a remote that has moved as a
+    # The commit of a branch of a remote, which counts as published.
+    #: (String base) -> String
+    def base_commit(base)
+      name = ask("rev-parse", "--symbolic-full-name", "--verify", base, problem: "the base branch #{base} is not known; run git fetch")
+      raise Error, "#{@folder}: the base #{base} is not a branch of a remote#{"; name one such as #{@remote}/#{File.basename(base)}" if named_remote?}." unless name.start_with?("refs/remotes/")
+
+      ask("rev-parse", "--verify", "#{name}^{commit}", problem: "the base branch #{base} has no commit")
+    end
+
+    # What a push would still change, one line per address and branch. The "+" makes Git report a remote that has moved as a
     # state and not as a failure; a dry run changes nothing.
-    #: (String refspec) -> Array[String]
-    def push_states(refspec)
-      git(*PUSH, "--no-recurse-submodules", "--dry-run", "--porcelain", "--no-verify", @remote, "+#{refspec}")
-        .lines(chomp: true).select { |line| line.include?("\t") }.map { |line| line.tr("\t", " ") }
+    #: (*String refspecs) -> Array[String]
+    def missing_states(*refspecs)
+      git(*PUSH, "--no-recurse-submodules", "--dry-run", "--porcelain", "--no-verify", @remote, *refspecs.map { |refspec| "+#{refspec}" })
+        .lines(chomp: true).select { |line| line.include?("\t") }.map { |line| line.tr("\t", " ") }.reject { |state| state.start_with?(UP_TO_DATE) }
     end
 
     # The commits that some address of the push has on none of its branches now, each with its parents. A tracking
     # branch does not count: it can outlive its remote branch, and it belongs to the address of a fetch.
-    #: (String commit, Hash[String, Array[String]] heads, ?published: Array[String]) -> Array[Array[String]]
-    def new_commits(commit, heads, published: [])
+    #: (Array[String] commits, Hash[String, Array[String]] heads, ?published: Array[String]) -> Array[Array[String]]
+    def new_commits(commits, heads, published: [])
       heads.values.flat_map do |ids|
-        known = [*published, *ids].map { |id| "^#{id}\n" }
-        git(*local_only, "rev-list", "--parents", "--ignore-missing", "--stdin", input: "#{commit}\n#{known.join}").lines.map(&:split)
+        wanted = commits + [*published, *ids].map { |id| "^#{id}" }
+        git(*local_only, "rev-list", "--parents", "--ignore-missing", "--stdin", input: wanted.map { |line| "#{line}\n" }.join).lines.map(&:split)
       end.uniq
     end
 
@@ -61,12 +69,27 @@ module ClaudeRuby
       partial ? ["--no-lazy-fetch"] : []
     end
 
-    # The IDs that the branches, or the references of the given kinds, have now, for each address of the push. The
-    # commit of a tag is left out: Git knows it by the tag, and a remote can refuse to send it by its own ID.
+    # What to do about a shallow clone, which cannot tell whether a branch has an older commit, and which a remote can
+    # refuse; nil for a whole clone.
+    #: () -> String?
+    def missing_history = ("run git fetch --unshallow, because this clone lacks a part of the history" if git("rev-parse", "--is-shallow-repository").strip == "true")
+
+    # The IDs that the branches, or the references of the given kinds, have now, for each address of the push.
     #: (?Array[String] kinds) -> Hash[String, Array[String]]
-    def remote_heads(kinds = ["--heads"])
+    def remote_heads(kinds = ["--heads"]) = remote_refs(kinds).transform_values(&:values)
+
+    # The references of the given kinds with their IDs, for each address of the push. The commit of a tag is left out:
+    # Git knows it by the tag, and a remote can refuse to send it by its own ID.
+    #: (Array[String] kinds) -> Hash[String, Hash[String, String]]
+    def remote_refs(kinds)
       push_addresses.to_h do |address|
-        [address, git_bytes(*at(address, "ls-remote", *kinds)).lines.reject { |line| line.end_with?("^{}\n") }.map { |line| line.split.first.to_s }]
+        lines = git_bytes(*at(address, "ls-remote", *kinds)).force_encoding(Encoding::UTF_8).scrub.lines(chomp: true)
+                                                          .reject { |line| line.end_with?("^{}") }
+        refs = lines.to_h do |line|
+          id, ref = line.split("\t", 2)
+          [ref.to_s, id.to_s] #: [String, String]
+        end
+        [address, refs]
       end
     rescue Command::Failure => error
       raise Error, "#{@folder}: the branches of #{remote_name} cannot be read (git: #{error.reason})."
@@ -81,7 +104,7 @@ module ClaudeRuby
         git(*local_only, "cat-file", "--batch-check=%(objectname)", input: ids.map { |id| "#{id}\n" }.join).scan(/^\h+(?= missing$)/)
       end
       unknown.reject { |_, ids| ids.empty? }.each do |address, ids|
-        git(*at(address, *FETCH), input: ids.map { |id| "#{id}\n" }.join)
+        git(*at(address, *FETCH, "--stdin"), input: ids.map { |id| "#{id}\n" }.join)
       end.any?
     end
 
