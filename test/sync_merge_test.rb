@@ -41,7 +41,7 @@ class SyncMergeTest < Minitest::Test
 
   def test_without_a_change_gets_the_commits_of_others_and_makes_none
     theirs = push_other("theirs.md", "x\n")
-    gh = FakeGh.new("PRIVATE")
+    gh = FakeGh.new("private")
     assert_empty sync(checks: [:private], gh:)
     assert_equal [theirs, theirs, 0], [head, head(@remote), gh.calls]
   end

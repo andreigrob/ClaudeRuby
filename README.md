@@ -238,6 +238,7 @@ Gh#json: (*String args, ?input: String?) -> untyped
 ```
 
 - `Gh#run`: Runs gh and returns its standard output; `input` goes to its standard input with LF newlines.
+- `Gh#json`: Runs gh and parses its output.
 
 ### Issue
 

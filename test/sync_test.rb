@@ -230,7 +230,7 @@ class SyncTest < Minitest::Test
   end
 
   def test_without_a_change_makes_no_commit_and_asks_no_check
-    gh = FakeGh.new("PRIVATE")
+    gh = FakeGh.new("private")
     before = head
     assert_empty sync(checks: [:private], gh:)
     assert_equal [before, 0], [head, gh.calls]
@@ -267,28 +267,98 @@ class SyncTest < Minitest::Test
   def test_a_public_repository_is_refused_only_with_the_private_check
     before = head(@remote)
     write("a.md", "two\n")
-    assert_refused("is public, not private", checks: [:private], gh: FakeGh.new("PUBLIC"))
+    git("config", "remote.backup.pushurl", "https://127.0.0.1/o/r.git")
+    assert_refused("is public, not private", checks: [:private], gh: FakeGh.new("public"))
     assert_equal before, head(@remote)
-    assert_equal ["a.md"], sync(gh: FakeGh.new("PUBLIC"))
+    git("config", "--unset", "remote.backup.pushurl")
+    assert_equal ["a.md"], sync(gh: FakeGh.new("public"))
   end
 
-  def with_password_in_the_address
-    git("remote", "set-url", "backup", "https://user:#{SECRET}@127.0.0.1:1/o/r.git")
+  def questions_about(address, visibility: "private")
+    gh = FakeGh.new(visibility)
+    repository = Struct.new(:remote_urls).new([address])
+    [ClaudeRuby::Sync::PrivateCheck.new(gh).findings(repository), gh.questions]
+  end
+
+  def test_the_private_check_asks_the_host_of_the_address_about_the_repository
+    { "https://github.com/o/r.git" => %w[github.com o/r], "https://github.com/o/r" => %w[github.com o/r], "https://github.com/o/r/" => %w[github.com o/r],
+      "git@github.com:o/r.name.git" => %w[github.com o/r.name], "ssh://github.com:22/o/r.git" => %w[github.com o/r],
+      "ssh://ssh.github.com:443/o/r.git" => %w[github.com o/r], "https://WWW.GitHub.com/o/r" => %w[GitHub.com o/r],
+      "git@ssh.github.com:o/r" => %w[github.com o/r], "git@github.com:/o/r.git" => %w[github.com o/r], "git+ssh://github.com/o/r" => %w[github.com o/r],
+      "https://git.example.com:443/o/.github" => %w[git.example.com o/.github] }.each do |address, (host, name)|
+      assert_equal [[], [["api", "--hostname", host, "repos/#{name}"]]], questions_about(address), address
+    end
+  end
+
+  def test_the_private_check_refuses_an_address_that_is_not_of_github_without_a_question
+    ["../remote.git", "C:/work/o/r.git", "C:/o/r", "/work/r.git", "file:///o/r.git", "https://example.com/group/o/r.git", "https://github.com/o/r?x=1", "https://git.example.com:8443/o/r", "http://github.com/o/r", "https://***@github.com/o/r"].each do |address|
+      assert_equal [["#{address} is not the address of a GitHub repository"], []], questions_about(address), address
+    end
+  end
+
+  def test_an_internal_repository_is_not_private
+    assert_equal ["https://github.com/o/r is internal, not private"], questions_about("https://github.com/o/r", visibility: "internal").first
+  end
+
+  def test_an_answer_without_a_visibility_is_refused
+    [{ "private" => true }, []].each do |answer|
+      gh = FakeGh.new("private").tap { |fake| fake.define_singleton_method(:json) { |*| answer } }
+      findings = ClaudeRuby::Sync::PrivateCheck.new(gh).findings(Struct.new(:remote_urls).new(["https://github.com/o/r"]))
+      assert_equal ["https://github.com/o/r is of unknown visibility, not private"], findings
+    end
+  end
+
+  def test_the_private_check_does_not_take_the_end_of_an_address_for_its_host
+    write("a.md", "two\n")
+    ["https://127.0.0.1?@github.com/o/r", "https://127.0.0.1\#@github.com/o/r", "https://127.0.0.1\\@github.com/o/r", "ssh://127.0.0.1:x/y@github.com/o/r",
+     "[127.0.0.1]@github.com:o/r", "[127.0.0.1]x@github.com:o/r", "ssh://%5b127.0.0.1%5d@github.com/o/r", "ssh://127.0.0.1%2f@github.com/o/r",
+     "ssh://git@127.0.0.1%2F@github.com/o/r"].each do |address|
+      git("config", "remote.backup.pushurl", address)
+      gh = FakeGh.new("private")
+      assert_refused("is not the address of a GitHub repository", checks: [:private], gh:)
+      assert_equal 0, gh.calls, address
+    end
+  end
+
+  def test_the_private_check_leaves_out_a_plain_user_name_and_password
+    write("a.md", "two\n")
+    ["https://us%2fer:#{"p%40w"}@127.0.0.1/o/r", "ssh://git@127.0.0.1/o/r", "git@127.0.0.1:o/r"].each do |address|
+      git("config", "remote.backup.pushurl", address)
+      gh = FakeGh.new("public")
+      assert_refused("is public, not private", checks: [:private], gh:)
+      assert_equal [["api", "--hostname", "127.0.0.1", "repos/o/r"]], gh.questions, address
+    end
+  end
+
+  def test_the_private_check_judges_every_push_address
+    write("a.md", "two\n")
+    %w[one two].each { |name| git("config", "--add", "remote.backup.pushurl", "https://user@example.com:pass@127.0.0.1/o/#{name}") }
+    gh = FakeGh.new("public")
+    assert_refused("https://127.0.0.1/o/one is public, not private; https://127.0.0.1/o/two is public", checks: [:private], gh:)
+  end
+
+  def with_password_in_the_address(host = "127.0.0.1:1")
+    git("remote", "set-url", "backup", "https://user:#{SECRET}@#{host}/o/r.git")
     write("a.md", "two\n")
   end
 
   def test_a_refusal_does_not_print_the_password_of_the_address
-    with_password_in_the_address
-    message = assert_refused("https://127.0.0.1:1/o/r.git is public", checks: [:private], gh: FakeGh.new("PUBLIC"))
+    with_password_in_the_address("127.0.0.1")
+    message = assert_refused("https://127.0.0.1/o/r.git is public", checks: [:private], gh: FakeGh.new("public"))
     refute_includes message, SECRET
   end
 
   def test_a_failed_check_does_not_print_the_password_of_the_address
-    with_password_in_the_address
+    with_password_in_the_address("127.0.0.1")
     gh = ClaudeRuby::Gh.new([RbConfig.ruby, "-e", "abort ARGV.join(' ')", "--"])
     error = assert_raises(ClaudeRuby::Gh::Error) { sync(checks: [:private], gh:) }
     assert_includes error.message, "127.0.0.1"
     refute_includes error.message, SECRET
+  end
+
+  def test_an_answer_that_is_not_json_is_an_error_of_gh
+    error = assert_raises(ClaudeRuby::Gh::Error) { ClaudeRuby::Gh.new([RbConfig.ruby, "-e", "puts '<html>'", "--"]).json("api", "repos/o/r") }
+    assert_equal "gh api repos/o/r did not answer in JSON.", error.message
   end
 
   def test_a_failed_push_does_not_print_the_password_of_the_address
@@ -334,7 +404,7 @@ class SyncTest < Minitest::Test
   def test_the_settings_of_the_guide_are_accepted
     settings = YAML.safe_load(GUIDE[/^```yaml\n(.*?)^```/m, 1]).fetch("sync")
     write("a.md", "two\n")
-    sync(message: settings["message"], checks: settings["checks"], gh: FakeGh.new("PRIVATE"))
+    sync(message: settings["message"], checks: settings["checks"] - ["private"]) # the remote is a folder, not on GitHub
     assert_equal "docs: update a.md", remote_message.lines.first.strip
     assert_equal ClaudeRuby::Sync::CHECKS.keys.map(&:to_s), settings["checks"], "the guide shows every check"
   end
