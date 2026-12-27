@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.1
+
+- The check `private` asks GitHub over the REST API, so it also works where the GraphQL API is refused, such as in a sandbox. It names the host of the address, and refuses an address that is not one of a GitHub repository, such as a folder, an `http://` address, or another port of `https://` than 443.
+- The check `private` no longer takes the end of an address such as `https://example.com?@github.com/o/r`, which Git sends to example.com, for its host. Such an address is refused, and so is a password with a special character that is not percent-encoded.
+- `Gh#json` raises `Gh::Error` for an answer that is not JSON.
+
 ## 0.15.0
 
 - `claude_rb sync` merges what others pushed, with the setting `sync: remote: merge` or `Sync.new(folder, remote: :merge)`, so several computers can share a folder. A run without a change gets their commits too. The merge is tried first without changing a file: a conflict, an ignored file where others added one, or a submodule that others moved is named, and the change stays committed and unpushed. It needs Git 2.38. The default, `refuse`, fails the push as before.

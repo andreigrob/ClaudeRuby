@@ -172,8 +172,9 @@ class BackupTest < Minitest::Test
     assert_equal %w[inner main topic wip/one], backup.sort
   end
 
-  def test_a_public_repository_is_refused_with_the_private_check
-    assert_raises(ClaudeRuby::Backup::Error) { backup(checks: [:private], gh: FakeGh.new("PUBLIC")) }
+  def test_a_folder_is_refused_with_the_private_check
+    error = assert_raises(ClaudeRuby::Backup::Error) { backup(checks: [:private], gh: FakeGh.new("private")) }
+    assert_includes error.message, "is not the address of a GitHub repository"
     assert_empty git("for-each-ref", folder: @store)
   end
 

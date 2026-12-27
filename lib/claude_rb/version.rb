@@ -1,3 +1,3 @@
 module ClaudeRuby
-  VERSION = "0.15.0" #: String
+  VERSION = "0.15.1" #: String
 end

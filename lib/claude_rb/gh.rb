@@ -32,7 +32,12 @@ module ClaudeRuby
       raise Error, "gh was not found; install the GitHub CLI from https://cli.github.com, and run gh auth login."
     end
 
+    # Runs gh and parses its output. Raises Error also for an output that is not JSON, such as the page of another server.
     #: (*String args, ?input: String?) -> untyped
-    def json(*args, input: nil) = JSON.parse(run(*args, input:))
+    def json(*args, input: nil)
+      JSON.parse(run(*args, input:))
+    rescue JSON::ParserError
+      raise Error, "gh #{args.join(' ')} did not answer in JSON."
+    end
   end
 end

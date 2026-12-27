@@ -10,15 +10,17 @@ module GitSandbox
 
   # Stands in for gh: answers the visibility and counts the questions.
   class FakeGh
-    attr_reader :calls
+    attr_reader :calls, :questions
 
     def initialize(visibility)
       @visibility = visibility
       @calls = 0
+      @questions = []
     end
 
-    def json(*)
+    def json(*arguments)
       @calls += 1
+      @questions << arguments
       { "visibility" => @visibility }
     end
   end

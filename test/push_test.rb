@@ -504,7 +504,8 @@ class PushTest < Minitest::Test
   end
 
   def test_the_private_check_asks_for_the_push_remote
-    assert_refused("is public, not private") { push(checks: [:private], gh: FakeGh.new("PUBLIC")).run }
+    git("config", "remote.backup.pushurl", "https://127.0.0.1/o/r.git")
+    assert_refused("is public, not private") { push(checks: [:private], gh: FakeGh.new("public")).run }
   end
 
   def test_the_commands_print_the_change_and_push_with_the_settings_of_the_guide
