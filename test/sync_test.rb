@@ -312,7 +312,7 @@ class SyncTest < Minitest::Test
     write("a.md", "two\n")
     ["https://127.0.0.1?@github.com/o/r", "https://127.0.0.1\#@github.com/o/r", "https://127.0.0.1\\@github.com/o/r", "ssh://127.0.0.1:x/y@github.com/o/r",
      "[127.0.0.1]@github.com:o/r", "[127.0.0.1]x@github.com:o/r", "ssh://%5b127.0.0.1%5d@github.com/o/r", "ssh://127.0.0.1%2f@github.com/o/r",
-     "ssh://git@127.0.0.1%2F@github.com/o/r"].each do |address|
+     "ssh://git@127.0.0.1%2F@github.com/o/r", "https://x@127.0.0.1@github.com/o/r", "https://x@127.0.0.1:p@github.com/o/r"].each do |address|
       git("config", "remote.backup.pushurl", address)
       gh = FakeGh.new("private")
       assert_refused("is not the address of a GitHub repository", checks: [:private], gh:)
@@ -332,7 +332,7 @@ class SyncTest < Minitest::Test
 
   def test_the_private_check_judges_every_push_address
     write("a.md", "two\n")
-    %w[one two].each { |name| git("config", "--add", "remote.backup.pushurl", "https://user@example.com:pass@127.0.0.1/o/#{name}") }
+    %w[one two].each { |name| git("config", "--add", "remote.backup.pushurl", "https://user%40example.com:#{"pass"}@127.0.0.1/o/#{name}") }
     gh = FakeGh.new("public")
     assert_refused("https://127.0.0.1/o/one is public, not private; https://127.0.0.1/o/two is public", checks: [:private], gh:)
   end
