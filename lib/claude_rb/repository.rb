@@ -21,8 +21,9 @@ module ClaudeRuby
     # The user name and password of an address, also when the password holds a "/", which Git refuses and prints.
     CREDENTIALS = %r{(?<=://)(?:[^/]*@|(?<!file://)[^/\s:]+:(?!\d+/)\S*@)} #: Regexp
     # The start of an address whose user part cannot hide the host. A "%" is for passwords of the web alone, because Git
-    # decodes the address of ssh before it looks for the host, and takes a host in brackets from any place.
-    PLAIN_USER = %r{\A(?:https?://[\w.~%!$&'()*+,;=:@-]*|(?:ssh|git\+ssh|ssh\+git)://[\w.+~-]+)@\z} #: Regexp
+    # decodes the address of ssh before it looks for the host, and takes a host in brackets from any place. An "@" in the
+    # user part of the web is written "%40": a second "@" leaves the host unclear, and the check would judge the last one.
+    PLAIN_USER = %r{\A(?:https?://[\w.~%!$&'()*+,;=:-]*|(?:ssh|git\+ssh|ssh\+git)://[\w.+~-]+)@\z} #: Regexp
     # A renamed file has only the lines that change, and a submodule only its commit ID, because a push sends no more.
     PATCH = %w[-p --text -U0 --inter-hunk-context=0 --no-color --no-ext-diff --no-textconv --find-renames -l1000 --submodule=short
                --src-prefix= --dst-prefix=].freeze #: Array[String]
