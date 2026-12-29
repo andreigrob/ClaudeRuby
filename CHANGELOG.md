@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.16.0
+
+- `claude_rb backup` keeps a branch that was rebased or amended after the last backup, or that is behind the one on the remote: it goes out as `rewritten/BRANCH`, beside the earlier `BRANCH`, without force. Before, the remote refused it. A branch whose copy cannot lie beside a local branch, such as one named `rewritten`, is named, and the others still go out.
+- `claude_rb backup` and the push of a tag refuse a remote whose objects have another format than the clone, such as a SHA-256 remote for a SHA-1 clone, before anything is sent, and so does `claude_rb push` when its check `secrets` runs. `Repository::Error` names both formats. Before, the error showed the whole push command. An empty remote does not show its format, and is not refused.
+- `claude_rb sync` commits and pushes new and changed files outside the definition of a sparse checkout. Before, a new file there stopped it with the error of `git add`, and a changed one was left out without a message, so the next run can send earlier changes. A file that is absent there stays in the repository; delete it with `git rm --sparse FILE`. A sparse checkout needs Git 2.34.
+- `claude_rb sync` takes back a stopped merge with one Git process for all changed files, and one more for links, instead of one for each file. A path that starts with a blank or a tab takes a process of its own, and after a filter that fails, a new process reads the rest.
+- The check `private` refuses an `https://` address with a second `@`, such as `https://NAME@example.com@github.com/o/r`, because Git ends the user part at the first one. Write an `@` in a user name or password as `%40`.
+- Errors and `Repository#remote_urls` no longer show the password of a web address whose user name holds an unencoded `/`, or whose password starts with digits and a `/`. The text up to the last `@` is hidden, and `***@` stands for it where what follows may not be the host that Git uses, also for an `@` in the path: `https://host/o/r@v1` is shown as `https://***@v1`. `Repository.without_credentials(text)` does this for any text.
+- `Issue.search`, `Issue.unfiled` and `PR.search` read GitHub over the REST API, so they also work where the GraphQL API is refused. The results keep their fields and values. `Issue.unfiled` reads all issues of the author, not only the first 1000; the searches still read the first 100 results, `Issue.search` for each term. `Issue.search` and `Issue.unfiled` now take the repository only as `OWNER/REPO`: name another host with the variable `GH_HOST` of `gh`, not as `HOST/OWNER/REPO`.
+- `Originals#restore` gives its block all changed paths in one list, and the block returns those that the stopped change wrote. Before, the block got one path and returned true or false. Change `restore { |path| written?(path) }` to `restore { |paths| paths.select { |path| written?(path) } }`.
+- `Command.each_part` yields the output of a program in parts while its input goes in, for output that is too large to hold at once.
+
 ## 0.15.2
 
 - `Uml.check`, `Uml.run` and `Uml.blocks` also read Mermaid fences that are indented, as under a list item, and remove the indentation of the fence from the diagram. Before, such a diagram was skipped without a message, so a file whose diagrams pass can now have a finding.
