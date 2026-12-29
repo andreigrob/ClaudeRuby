@@ -22,6 +22,18 @@ class BackupTest < Minitest::Test
     File.join(@dir, name).tap { |folder| git("worktree", "add", "-q", *options, folder) }
   end
 
+  # A repository in the object format, with an empty commit on the branch main, or on stored for a bare one; without
+  # it when `commit` is false.
+  def repository(name, format, bare: false, commit: true)
+    File.join(@dir, name).tap do |folder|
+      git("init", "-q", "-b", "main", *("--bare" if bare), "--object-format=#{format}", folder, folder: @dir)
+      next unless commit
+
+      id = git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit-tree", git("mktree", folder:), "-m", "First", folder:)
+      git("update-ref", "refs/heads/#{bare ? 'stored' : 'main'}", id, folder:)
+    end
+  end
+
   def test_every_local_branch_goes_out_under_its_name
     assert_equal %w[main topic], backup.sort
     assert_equal [git("rev-parse", "main"), git("rev-parse", "topic")], [stored("main"), stored("topic")]
@@ -187,6 +199,72 @@ class BackupTest < Minitest::Test
   def test_an_unknown_remote_is_named
     error = assert_raises(ClaudeRuby::Repository::Error) { ClaudeRuby::Backup.new(@folder, "nowhere").run }
     assert_includes error.message, "the branches of nowhere cannot be read"
+  end
+
+  # The loose objects of the clone show that no copy was read: a copy of the files adds their objects.
+  def test_a_remote_with_another_object_format_is_refused_before_any_work
+    [%w[sha1 sha256], %w[sha256 sha1]].each do |ours, theirs|
+      clone = repository("clone-#{ours}", ours)
+      store = repository("store-#{theirs}.git", theirs, bare: true)
+      write("new.md", "uncommitted\n", folder: clone)
+      before = [git("count-objects", folder: clone), git("for-each-ref", folder: store)]
+      message = assert_raises(ClaudeRuby::Repository::Error, ours) { ClaudeRuby::Backup.new(clone, store).run }.message
+      assert_equal "#{clone}: #{store} keeps its objects in #{theirs} and this clone in #{ours}; create the remote with the format of the clone, " \
+                   "such as git init --bare --object-format=#{ours}.", message
+      assert_equal before, [git("count-objects", folder: clone), git("for-each-ref", folder: store)]
+    end
+  end
+
+  # The message names the address and not the remote, because only one of its addresses has the other format.
+  def test_one_push_address_of_another_object_format_stops_the_backup_to_all
+    clone = repository("clone", "sha1")
+    good = repository("good.git", "sha1", bare: true)
+    bad = repository("bad.git", "sha256", bare: true)
+    git("remote", "add", "both", good, folder: clone)
+    [good, bad].each { |store| git("remote", "set-url", "--push", "--add", "both", store, folder: clone) }
+    before = git("for-each-ref", folder: good)
+    message = assert_raises(ClaudeRuby::Repository::Error) { ClaudeRuby::Backup.new(clone, "both").run }.message
+    assert_includes message, "#{bad} keeps its objects in sha256"
+    assert_equal before, git("for-each-ref", folder: good), "nothing goes to the other address"
+  end
+
+  def test_the_message_on_another_object_format_hides_what_can_be_a_password
+    copies = ClaudeRuby::Backup::Copies.new(repository("clone", "sha1"), repository("store.git", "sha1", bare: true), nil)
+    { "https://user:<password>@example.com/o/r" => "https://example.com/o/r", "https://example.com/o/r@v1" => "https://***@v1" }.each do |address, shown|
+      error = assert_raises(ClaudeRuby::Repository::Error) { copies.send(:check_format, address, "0" * 64) }
+      assert_includes error.message, " #{shown} keeps its objects in sha256"
+    end
+  end
+
+  def test_a_remote_with_the_same_object_format_takes_the_branches_also_when_it_is_empty
+    %w[sha1 sha256].product([true, false]).each do |format, empty|
+      clone = repository("clone-#{format}-#{empty}", format)
+      store = repository("store-#{format}-#{empty}.git", format, bare: true, commit: !empty)
+      assert_equal %w[main], ClaudeRuby::Backup.new(clone, store).run, "#{format}, empty: #{empty}"
+      assert_equal git("rev-parse", "main", folder: clone), git("rev-parse", "main", folder: store)
+    end
+  end
+
+  # An empty remote shows no ID, and Git names no format of it, so a remote whose format is not known is not refused.
+  def test_an_empty_remote_of_another_object_format_is_not_refused
+    clone = repository("clone", "sha1")
+    store = repository("empty-sha256.git", "sha256", bare: true, commit: false)
+    assert_kind_of ClaudeRuby::Backup::Copies, ClaudeRuby::Backup::Copies.new(clone, store, nil)
+  end
+
+  # A failure to read the format of the clone is not taken for a remote that cannot be read.
+  def test_a_clone_whose_object_format_cannot_be_read_is_named
+    clone = repository("clone", "sha1")
+    store = repository("store.git", "sha1", bare: true)
+    broken = Class.new(ClaudeRuby::Backup::Copies) do
+      private def git(*arguments, **options)
+        raise ClaudeRuby::Command::Failure.new("git rev-parse failed", "fatal: broken", 128) if arguments.include?("--show-object-format")
+
+        super
+      end
+    end
+    error = assert_raises(ClaudeRuby::Repository::Error) { broken.new(clone, store, nil) }
+    assert_equal "#{clone}: the object format of the clone cannot be read (git: fatal: broken).", error.message
   end
 
   def test_the_command_takes_a_folder_and_a_remote
