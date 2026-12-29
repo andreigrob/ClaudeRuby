@@ -6,6 +6,8 @@ module ClaudeRuby
   class Outgoing < Repository
     # The flag of `git push --porcelain` for a remote branch or tag that already is what the push would send.
     UP_TO_DATE = "=" #: String
+    # The object formats of Git, by the number of hexadecimal digits of an ID.
+    FORMATS = { 40 => "sha1", 64 => "sha256" }.freeze #: Hash[Integer, String]
 
     #: (String folder) -> void
     def initialize(folder)
@@ -89,10 +91,26 @@ module ClaudeRuby
           id, ref = line.split("\t", 2)
           [ref.to_s, id.to_s] #: [String, String]
         end
+        check_format(address, refs.each_value.first)
         [address, refs]
       end
     rescue Command::Failure => error
       raise Error, "#{@folder}: the branches of #{remote_name} cannot be read (git: #{error.reason})."
+    end
+
+    # Refuses an address whose IDs have another object format than the clone, before any work, because Git refuses each
+    # push between the two. A remote without references of the asked kinds shows no ID, and ls-remote names no format
+    # for it, so it passes.
+    #: (String address, String? id) -> void
+    def check_format(address, id)
+      theirs = FORMATS[id.to_s.size]
+      return unless theirs
+
+      ours = ask("rev-parse", "--show-object-format", problem: "the object format of the clone cannot be read")
+      return if theirs == ours
+
+      raise Error, "#{@folder}: #{Repository.without_credentials(address)} keeps its objects in #{theirs} and this clone in #{ours}; " \
+                   "create the remote with the format of the clone, such as git init --bare --object-format=#{ours}."
     end
 
     # Gets the commits of the heads that the clone does not have, so that new_commits knows what the remote has, and
