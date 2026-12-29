@@ -4,8 +4,9 @@ require_relative "worktree"
 
 module ClaudeRuby
   class Backup
-    # The branches that a backup sends, each with its commit: the local ones under their names, `detached/NAME` for
-    # the own commits of a detached worktree, and `wip/NAME` for uncommitted changes.
+    # The branches that a backup sends, each with its commit: the local ones under their names, or as `rewritten/NAME`
+    # where the remote has other commits, `detached/NAME` for the own commits of a detached worktree, and `wip/NAME` for
+    # uncommitted changes.
     class Copies < Outgoing
       HEADS = "refs/heads/" #: String
       # A command line has a limited length on Windows.
@@ -18,7 +19,7 @@ module ClaudeRuby
         @base_commits = [*base&.then { |name| base_commit(name) }] #: Array[String]
         @remote_refs = remote_refs(["--heads", "--tags"]) #: Hash[String, Hash[String, String]]
         @failed = [] #: Array[String]
-        @commits = named_once(local_branches + copies) #: Hash[String, String]
+        @commits = named_once(branches + copies) #: Hash[String, String]
       end
 
       # Every line that the backup would send, without what the remote has now and without the commits of the base. Another
@@ -59,13 +60,50 @@ module ClaudeRuby
         end
       end
 
+      # The local branches under their names. One that the remote cannot take without force, such as a rebased or amended
+      # one, goes to `rewritten/BRANCH`, and the remote keeps the earlier one. O(b) runs of Git for b branches that differ.
+      #: () -> Array[[String, String]]
+      def branches
+        local = local_branches
+        fetch_earlier(local.flat_map { |ref, _| [ref, rewritten(ref)] })
+        local.filter_map do |ref, id|
+          try_copy(ref.delete_prefix(HEADS)) do
+            next [ref, id] if unmerged(earlier(ref) - [id], id).empty?
+
+            check_free(rewritten(ref), local.map(&:first))
+            [rewritten(ref), copy(tree_of(id).to_s, id, earlier(rewritten(ref)))]
+          end #: [String, String]?
+        end
+      end
+
+      #: (String ref) -> String
+      def rewritten(ref) = ref.sub(HEADS, "#{HEADS}rewritten/")
+
+      # Git cannot keep two branches when the name of one is the name of the other or a folder of it. O(b) for b names.
+      #: (String ref, Array[String] names) -> void
+      def check_free(ref, names)
+        beside = names.find { |name| "#{name}/".start_with?("#{ref}/") || "#{ref}/".start_with?("#{name}/") }
+        raise Repository::Error, "#{ref.delete_prefix(HEADS)} cannot lie beside the local branch #{beside.delete_prefix(HEADS)}; rename that branch" if beside
+      end
+
+      # The commits that the addresses of the remote have now for a branch.
+      #: (String ref) -> Array[String]
+      def earlier(ref) = @remote_refs.values.filter_map { |refs| refs[ref] }.uniq
+
+      #: (Array[String] refs) -> bool
+      def fetch_earlier(refs) = fetch_unknown(@remote_refs.transform_values { |found| found.slice(*refs).values })
+
+      # The commits that the head does not contain.
+      #: (Array[String] ids, String head) -> Array[String]
+      def unmerged(ids, head) = ids.reject { |id| git("rev-list", "--count", id, "^#{head}").to_i.zero? }
+
       # The branches of the detached commits and of the uncommitted changes. O(w) runs of Git for w worktrees.
       #: () -> Array[[String, String]]
       def copies
         found = detached_commits + uncommitted_changes
-        fetch_unknown(@remote_refs.transform_values { |refs| refs.slice(*found.map(&:first)).values })
+        fetch_earlier(found.map(&:first))
         found.filter_map do |ref, tree, head|
-          try_copy(ref.delete_prefix(HEADS)) { [ref, copy(tree, head, @remote_refs.values.filter_map { |refs| refs[ref] }.uniq)] } #: [String, String]?
+          try_copy(ref.delete_prefix(HEADS)) { [ref, copy(tree, head, earlier(ref))] } #: [String, String]?
         end
       end
 
@@ -114,7 +152,7 @@ module ClaudeRuby
       # pushed without force.
       #: (String tree, String? head, Array[String] earlier) -> String
       def copy(tree, head, earlier)
-        others = head ? earlier.reject { |id| git("rev-list", "--count", id, "^#{head}").to_i.zero? } : earlier
+        others = head ? unmerged(earlier, head) : earlier
         return head if head && others.empty? && tree == tree_of(head)
 
         same = others.first

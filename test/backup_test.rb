@@ -22,6 +22,19 @@ class BackupTest < Minitest::Test
     File.join(@dir, name).tap { |folder| git("worktree", "add", "-q", *options, folder) }
   end
 
+  # Moves a branch of a store to a commit on topic that the clone does not know.
+  def move_elsewhere(ref, folder: @store)
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit-tree", "topic^{tree}", "-p", "topic", "-m", "Elsewhere", folder:).tap do |id|
+      git("update-ref", "refs/heads/#{ref}", id, folder:)
+    end
+  end
+
+  # Git then makes no commit in the clone.
+  def forget_author
+    git("config", "user.useConfigOnly", "true")
+    %w[user.name user.email].each { |name| git("config", "--unset", name) }
+  end
+
   # A repository in the object format, with an empty commit on the branch main, or on stored for a bare one; without
   # it when `commit` is false.
   def repository(name, format, bare: false, commit: true)
@@ -123,14 +136,86 @@ class BackupTest < Minitest::Test
     assert_path_exists File.join(@folder, ".git/MERGE_HEAD")
   end
 
-  def test_a_rebased_branch_is_named_and_not_forced_and_the_others_go_out
+  def test_a_rewritten_branch_goes_out_beside_the_earlier_one
     backup
     before = stored("topic")
-    git("commit", "-q", "--amend", "-m", "Other")
-    git("branch", "more")
-    message = assert_raises(ClaudeRuby::Backup::Error) { backup }.message
-    assert_includes message, "store did not take topic (git:"
-    assert_equal [before, git("rev-parse", "more")], [stored("topic"), stored("more")]
+    git("commit", "-q", "--amend", "-m", "Second")
+    second = git("rev-parse", "topic")
+    assert_equal %w[main rewritten/topic], backup.sort
+    assert_equal [before, second], [stored("topic"), stored("rewritten/topic")]
+    git("commit", "-q", "--amend", "-m", "Third")
+    backup
+    joined = stored("rewritten/topic")
+    assert_equal [git("rev-parse", "topic"), second], [git("rev-parse", "#{joined}^1", folder: @store), git("rev-parse", "#{joined}^2", folder: @store)]
+    backup
+    assert_equal [before, joined], [stored("topic"), stored("rewritten/topic")], "no new copy without a change"
+  end
+
+  def test_a_rewritten_branch_keeps_the_folder_in_its_name
+    git("branch", "-m", "fix/topic")
+    backup
+    git("commit", "-q", "--amend", "-m", "Second")
+    assert_equal %w[main rewritten/fix/topic], backup.sort
+  end
+
+  def test_a_branch_whose_remote_commit_the_clone_does_not_know_goes_out_beside_it
+    backup
+    other = move_elsewhere("topic")
+    assert_equal %w[main rewritten/topic], backup.sort
+    assert_equal [other, git("rev-parse", "topic")], [stored("topic"), stored("rewritten/topic")]
+  end
+
+  def test_a_rewritten_branch_joins_the_copy_of_another_clone
+    backup
+    other = move_elsewhere("rewritten/topic")
+    git("commit", "-q", "--amend", "-m", "Second")
+    backup
+    assert_equal "#{git('rev-parse', 'topic')} #{other}", git("log", "-1", "--format=%P", "rewritten/topic", folder: @store)
+  end
+
+  def test_a_branch_that_one_of_two_addresses_has_with_another_commit_goes_out_beside_it_on_both
+    backup
+    second = repository("second.git", git("rev-parse", "--show-object-format"), bare: true, commit: false)
+    git("fetch", "-q", @folder, "topic:topic", folder: second)
+    other = move_elsewhere("topic", folder: second)
+    [@store, second].each { |store| git("remote", "set-url", "--push", "--add", "store", store) }
+    assert_equal %w[main rewritten/topic], backup.sort
+    topic = git("rev-parse", "topic")
+    assert_equal [topic, topic], [stored("topic"), stored("rewritten/topic")]
+    assert_equal [other, topic], [git("rev-parse", "topic", folder: second), git("rev-parse", "rewritten/topic", folder: second)]
+  end
+
+  def test_a_rewritten_branch_without_a_copy_is_named_and_the_others_go_out
+    backup
+    git("commit", "-q", "--amend", "-m", "Second")
+    backup
+    git("commit", "-q", "--amend", "-m", "Third")
+    git("branch", "more", "main")
+    forget_author
+    assert_includes assert_raises(ClaudeRuby::Backup::Error) { backup }.message, "topic has no copy ("
+    assert_equal git("rev-parse", "main"), stored("more")
+  end
+
+  def test_a_secret_in_a_rewritten_branch_is_refused
+    backup
+    write("a.md", "#{SECRET}\n")
+    git("commit", "-q", "-a", "--amend", "-m", "Second")
+    assert_match(/a\.md:1 of commit/, assert_raises(ClaudeRuby::Backup::Error) { backup }.message)
+    assert_empty stored("rewritten/topic")
+  end
+
+  def test_a_rewritten_branch_that_cannot_lie_beside_a_local_one_is_named_and_the_others_go_out
+    git("branch", "-m", "fix/topic")
+    backup
+    git("commit", "-q", "--amend", "-m", "Second")
+    %w[rewritten rewritten/fix rewritten/fix/topic rewritten/fix/topic/more].each do |name|
+      git("branch", name, "main")
+      assert_includes assert_raises(ClaudeRuby::Backup::Error) { backup }.message,
+                      "fix/topic has no copy (rewritten/fix/topic cannot lie beside the local branch #{name}; rename that branch)"
+      assert_equal git("rev-parse", "main"), stored(name)
+      git("branch", "-D", name)
+      git("update-ref", "-d", "refs/heads/#{name}", folder: @store)
+    end
   end
 
   def test_a_secret_in_uncommitted_changes_or_in_a_branch_is_refused
@@ -170,8 +255,7 @@ class BackupTest < Minitest::Test
   end
 
   def test_without_an_author_the_branches_go_out_and_the_copy_is_named
-    git("config", "user.useConfigOnly", "true")
-    %w[user.name user.email].each { |name| git("config", "--unset", name) }
+    forget_author
     write("a.md", "changed\n")
     assert_includes assert_raises(ClaudeRuby::Backup::Error) { backup }.message, "wip/folder has no copy ("
     assert_equal git("rev-parse", "topic"), stored("topic")
