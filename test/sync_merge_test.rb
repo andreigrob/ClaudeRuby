@@ -221,15 +221,35 @@ class SyncMergeTest < Minitest::Test
     assert_equal [first, "my own\n"], [head, ClaudeRuby::Text.read(File.join(@folder, "local.cfg"))]
   end
 
-  # Yields while Git cannot replace the file: an open one on Windows, and one in a folder without the right to write elsewhere.
+  # Yields while Git cannot replace the file: an open one on Windows, an immutable one for root, whom no right of a folder
+  # stops, and one in a folder without the right to write elsewhere.
   def hold(name)
     path = File.join(@folder, name)
     return File.open(path) { yield } if Gem.win_platform?
+    return immutable(path) { yield } if Process.euid.zero?
 
     File.chmod(0o555, File.dirname(path))
     yield
   ensure
     File.chmod(0o755, File.dirname(path))
+  end
+
+  # Yields while the file has the attribute immutable of Linux, which root needs the right CAP_LINUX_IMMUTABLE to set;
+  # where chattr cannot set it, the test is skipped with chattr's own reason. A delete of the file by Ruby then raises
+  # EPERM, which Busy.retry does not try again, so as root the stop comes at once, without the second of retries that
+  # the EACCES of a read-only folder goes through.
+  def immutable(path)
+    output, status = begin
+      ClaudeRuby::Command.combined("chattr", "+i", path)
+    rescue ClaudeRuby::Command::Missing => error # outside the yield, so that no Missing of the test becomes a skip
+      [error.message, nil]
+    end
+    skip "root cannot hold a file here: chattr +i failed (#{output.strip})" unless status&.zero?
+    begin
+      yield
+    ensure
+      ClaudeRuby::Command.capture("chattr", "-i", path) # a failure shows, instead of a file that stays immutable
+    end
   end
 
   def test_a_merge_that_stops_half_way_leaves_the_files_as_they_were
