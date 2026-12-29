@@ -267,12 +267,15 @@ class PushTest < Minitest::Test
     assert_equal ["sub"], ClaudeRuby::Sync.new(@folder).run, "a sync reads the staged submodule"
   end
 
-  def test_a_password_with_a_slash_is_not_shown_and_a_port_is
-    git("config", "remote.pushDefault", "https://user:pass/word@127.0.0.1:1/x.git")
-    message = assert_refused("https://127.0.0.1:1/x.git", error: ClaudeRuby::Repository::Error) { push.run }
-    refute_includes message, "word"
-    git("config", "remote.pushDefault", "https://127.0.0.1:1/x@y.git")
-    assert_refused("https://127.0.0.1:1/x@y.git", error: ClaudeRuby::Repository::Error) { push.run }
+  # A password that starts with digits and a "/" looks like a port, and Git takes the rest for the path (L-120), as for
+  # an "@" in the path after a port: neither can be told from the other, so both are hidden. What follows a hidden "/" is
+  # not the host of Git, so the message marks it.
+  def test_a_password_with_a_slash_or_after_a_port_is_not_shown
+    { "https://user:pass/word@127.0.0.1:1/x.git" => "https://***@127.0.0.1:1/x.git", "https://127.0.0.1:1/#{PASSWORD}@x.git" => "https://***@x.git" }.each do |address, shown|
+      git("config", "remote.pushDefault", address)
+      message = assert_refused(shown, error: ClaudeRuby::Repository::Error) { push.run }
+      refute_includes message, "word", address
+    end
   end
 
   def test_an_address_that_does_not_answer_is_named_without_its_password
@@ -450,6 +453,19 @@ class PushTest < Minitest::Test
   def test_the_drive_of_a_file_address_is_not_a_user_name
     git("config", "remote.pushDefault", "file://C:/folder@x/r.git")
     assert_equal ["file://C:/folder@x/r.git"], ClaudeRuby::Branch.new(@folder, base: "backup/main").remote_urls
+  end
+
+  # Git ends the host of a web address at its first "/". A user name with a "/" (L-297), a password after a port (L-120),
+  # a password with an "@" and a later "/", and an "@" of the path look alike, so the text before the last "@" is hidden,
+  # in any case of the scheme, and the private check refuses "***@" instead of asking about a host that Git does not use.
+  def test_the_addresses_of_a_push_hide_the_text_before_the_last_at_of_a_web_address
+    { "https://us/er:#{PASSWORD}@127.0.0.1/o/r" => "https://***@127.0.0.1/o/r", "https://user:12/#{PASSWORD}@127.0.0.1/o/r" => "https://***@127.0.0.1/o/r",
+      "https://127.0.0.1/o/r@v1" => "https://***@v1", "https://user:#{PASSWORD}@127.0.0.1/o/r@v1" => "https://***@v1",
+      "https://user:#{PASSWORD}@wo/rd@127.0.0.1/o/r" => "https://***@127.0.0.1/o/r", "HTTPS://us/er:#{PASSWORD}@127.0.0.1/o/r" => "HTTPS://***@127.0.0.1/o/r",
+      "Https://user:12/#{PASSWORD}@127.0.0.1/o/r" => "Https://***@127.0.0.1/o/r", "HTTPS://user:#{PASSWORD}@127.0.0.1/o/r" => "HTTPS://***@127.0.0.1/o/r" }.each do |address, shown|
+      git("config", "remote.pushDefault", address)
+      assert_equal [shown], ClaudeRuby::Branch.new(@folder, base: "backup/main").remote_urls, address
+    end
   end
 
   def test_pushes_a_tag_during_a_merge

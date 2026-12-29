@@ -24,7 +24,7 @@ module ClaudeRuby
 
     # The remote as a message shows it: an address can hold a password.
     #: () -> String
-    def remote_name = @remote.sub(CREDENTIALS, "")
+    def remote_name = Repository.without_credentials(@remote)
 
     # Sends one commit or tag and nothing else, never forced, then asks the same addresses whether they have it.
     #: (String source, String target) -> void

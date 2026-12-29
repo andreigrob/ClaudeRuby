@@ -18,8 +18,14 @@ module ClaudeRuby
       "CHERRY_PICK_HEAD" => "cherry-pick", "REVERT_HEAD" => "revert"
     }.freeze #: Hash[String, String]
     HUNK = /\A@@ -\S+ \+(\d+)(?:,(\d+))? @@/ #: Regexp
-    # The user name and password of an address, also when the password holds a "/", which Git refuses and prints.
-    CREDENTIALS = %r{(?<=://)(?:[^/]*@|(?<!file://)[^/\s:]+:(?!\d+/)\S*@)} #: Regexp
+    # The user name and password of an address, also when the password holds a "/", which Git refuses and prints. Git ends
+    # the host of the web at the first "/", "?", "#" or "@", so a "/" in the user name, a password that starts with digits
+    # and a "/" like a port, or an unencoded "@" before a "/" in the password makes it take the rest for the path and print
+    # it. So all text of a web address up to its last "@" is taken, also an "@" of the path, which looks the same: a hidden
+    # password is worth more than the address. A scheme can be written in any case, as RFC 3986 allows.
+    CREDENTIALS = %r{(?<=://)(?:(?<=http://|https://)\S*@|[^/]*@|(?<!file://)[^/\s:]+:(?!\d+/)\S*@)}i #: Regexp
+    # What stands for a hidden user name and password after which the text is not the host that Git uses.
+    HIDDEN = "***@" #: String
     # The start of an address whose user part cannot hide the host. A "%" is for passwords of the web alone, because Git
     # decodes the address of ssh before it looks for the host, and takes a host in brackets from any place. An "@" in the
     # user part of the web is written "%40": a second "@" leaves the host unclear, and the check would judge the last one.
@@ -105,7 +111,13 @@ module ClaudeRuby
     # The addresses that a push goes to, without the user name and password that an address can hold. "***@" stands for a
     # text before the "@" that is not plainly one, so that nobody takes what follows for the host.
     #: () -> Array[String]
-    def remote_urls = push_addresses.map { |url| url.sub(CREDENTIALS) { |user| PLAIN_USER.match?("#{$`}#{user}") ? "" : "***@" } }
+    def remote_urls = push_addresses.map { |url| url.sub(CREDENTIALS) { |user| PLAIN_USER.match?("#{$`}#{user}") ? "" : HIDDEN } }
+
+    # A text, such as a message, without the user names and passwords of its addresses. HIDDEN marks a hidden text with a
+    # "/", "?", "#" or an "@" before its last character, because Git ends the host of the web at the first of them, so what
+    # follows the last "@" is not the host that Git used. O(n) time.
+    #: (String text) -> String
+    def self.without_credentials(text) = text.gsub(CREDENTIALS) { |user| user.chop.match?(%r{[/?#@]}) ? HIDDEN : "" }
 
     private
 
@@ -434,9 +446,9 @@ module ClaudeRuby
     def without_password
       yield
     rescue Command::Failure => error
-      raise Command::Failure.new(error.message.gsub(CREDENTIALS, ""), error.reason.gsub(CREDENTIALS, ""), error.status, error.output), cause: nil
+      raise Command::Failure.new(Repository.without_credentials(error.message), Repository.without_credentials(error.reason), error.status, error.output), cause: nil
     rescue Command::Error => error
-      raise error.class, error.message.gsub(CREDENTIALS, ""), cause: nil
+      raise error.class, Repository.without_credentials(error.message), cause: nil
     end
 
     # credential.interactive=false makes a missing sign-in an error, not a window that waits. A push sends the original

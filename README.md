@@ -358,6 +358,7 @@ Repository#unsent?: () -> bool
 Repository#outgoing_lines: () -> Array[[String, String]]
 Repository#learn_published: () -> bool
 Repository#remote_urls: () -> Array[String]
+Repository.without_credentials: (String text) -> String
 ```
 
 - `Repository#stage`: Stages every change that .gitignore allows, and returns the changed paths.
@@ -367,6 +368,7 @@ Repository#remote_urls: () -> Array[String]
 - `Repository#outgoing_lines`: Every line that a push of the staged changes would send, with its place: the staged lines, and those of each commit that waits, also when a later one removed them, with the messages and the names of new files.
 - `Repository#learn_published`: Learns which commits others have pushed, so that outgoing_lines leaves them out.
 - `Repository#remote_urls`: The addresses that a push goes to, without the user name and password that an address can hold.
+- `Repository.without_credentials`: A text, such as a message, without the user names and passwords of its addresses.
 
 ### Reviews
 
