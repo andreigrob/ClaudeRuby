@@ -34,14 +34,15 @@ module ClaudeRuby
     end
 
     # Puts back everything that has changed since, and returns the paths to look at: of files that were moved away, and of
-    # those that cannot be put back. A file is deleted only when the block says that the stopped change wrote it, and while
-    # it holds what it held then: all are asked for before the first one goes, which can take a while. One that is held or
-    # was saved meanwhile is moved. O(n) time in the size of the files.
-    #: () { (String path) -> boolish } -> Array[String]
+    # those that cannot be put back. The block gets the changed files in one list, which can take a while to answer, and
+    # returns those that the stopped change wrote. Only these are deleted, and only while they hold what they held when
+    # they were asked for. One that is held or was saved meanwhile is moved. O(n) time in the size of the files.
+    #: () { (Array[String] paths) -> Array[String] } -> Array[String]
     def restore
       changed = @paths.reject { |path| same?(path) }
-      asked = changed.to_h { |path| [path, digest(path)] }
-      attempt(changed.select { |path| asked[path] && yield(path) }) { |path| File.delete(File.join(@folder, path)) if digest(path) == asked[path] }
+      asked = changed.to_h { |path| [path, digest(path)] }.compact
+      written = asked.empty? ? [] : yield(asked.keys) #: Array[String]
+      attempt(asked.keys & written) { |path| File.delete(File.join(@folder, path)) if digest(path) == asked[path] }
       found = changed.select { |path| Path.file?(@folder, path) }
       attempt(found) { |path| move(path, @folder, @found) }
       found | attempt(changed) { |path| move(path, @old, @folder) if Path.entry(@old, path) }

@@ -267,7 +267,7 @@ module ClaudeRuby
       raise Error, "#{@folder}: a file that others changed cannot be exchanged here (#{error.message}). The changes here are committed and not pushed; " \
                    "run this again when the file can be changed."
     ensure
-      left = started ? started.restore { |path| from_change?(path, states.fetch(path)) } : [] #: Array[String]
+      left = started ? started.restore { |paths| from_change(paths, states) } : [] #: Array[String]
       FileUtils.rm_rf(store) if store && left.empty?
       if left.any? && (stop = $!).is_a?(StandardError) # an interrupt goes on as it is
         raise Error, "#{@folder}: the merge was stopped (#{stop.message.strip}). Look at #{listed(left)}: the folder #{store} has in `found` the text " \
@@ -275,17 +275,59 @@ module ClaudeRuby
       end
     end
 
-    # Whether the file is from the stopped change: it has the new content, or its beginning, as a full disk leaves it.
-    #: (String path, Array[String] state) -> bool
-    def from_change?(path, state)
-      return false if state.last == "D"
+    # The files that are from the stopped change: they have the new content, or its beginning, as a full disk leaves it.
+    # A link holds the object as it is, any other file the object after the filters of its path, which Git takes from
+    # the path in the request. One Git process reads each kind; a path that starts with a blank or a tab has one of its
+    # own, because Git skips those characters in a request and would take the attributes of another path. O(n) time in
+    # the size of the files.
+    #: (Array[String] paths, Hash[String, Array[String]] states) -> Array[String]
+    def from_change(paths, states)
+      ids = paths.to_h { |path| [path, states.fetch(path)] }.reject { |_, state| state.last == "D" }.transform_values { |state| state.fetch(3) }
+      links, files = ids.partition { |path, _| File.symlink?(File.join(@folder, path)) }
+      blank, files = files.partition { |path, _| path.start_with?(" ", "\t") }
+      accepted(links) { |file, object| object == File.readlink(file).b } +
+        accepted(files.map { |path, id| [path, "#{id} #{path}"] }, "--filters") { |file, object| object.start_with?(File.binread(file)) } +
+        blank.filter_map { |path, id| path if from_file?(path, id) }
+    end
 
-      file = File.join(@folder, path)
-      return git_bytes("cat-file", "blob", state.fetch(3)) == File.readlink(file).b if File.symlink?(file)
-
-      git_bytes("cat-file", "--filters", "--path=#{path}", state.fetch(3)).start_with?(File.binread(file))
+    # Whether the file holds the object after the filters of its path, or its beginning. `--path` takes the path as it is.
+    # O(n) time in the size of the object.
+    #: (String path, String id) -> bool
+    def from_file?(path, id)
+      git_bytes("cat-file", "--filters", "--path=#{path}", id).start_with?(File.binread(File.join(@folder, path)))
     rescue Command::Failure, SystemCallError
       false
+    end
+
+    # The paths whose file the block accepts with the content of its object, all read by one `git cat-file`. Git prints the
+    # size from before a filter (Git 2.43), so each request is followed by a name that no object has, and its answer
+    # ends the content. A missing object, one that is not a file, and a file that cannot be read are not accepted. A
+    # filter that fails ends Git at its object, and a new process reads the rest; an error of the system while Git
+    # starts or is read counts the same, so that a stopped merge still puts the files back. O(n) time in the size of the
+    # objects, and one process more for each failure; it holds one object at a time.
+    #: (Array[[String, String]] requests, *String options) { (String file, String object) -> bool } -> Array[String]
+    def accepted(requests, *options, &accept)
+      separator = "?#{Random.new_seed.to_s(16)}" # 128 random bits; no name of an object starts with "?"
+      found = [] #: Array[String]
+      pending = requests
+      until pending.empty?
+        answered = 0
+        input = pending.map { |_, request| "#{request}\0#{separator}\0" }.join
+        pending = begin
+          git_parts("cat-file", "--batch", "-z", *options, separator: "#{separator} missing\n", input:) do |answer|
+            path = pending.fetch(answered).first
+            answered += 1
+            header, object = answer.split("\n", 2)
+            found << path if header.to_s.split[1] == "blob" && accept.call(File.join(@folder, path), object.to_s.delete_suffix("\n"))
+          rescue SystemCallError
+            nil
+          end
+          [] #: Array[[String, String]]
+        rescue Command::Failure, SystemCallError
+          pending.drop(answered + 1) # Git ended at the object after the answered ones, which is not accepted
+        end
+      end
+      found
     end
 
     #: () -> String
@@ -441,8 +483,12 @@ module ClaudeRuby
     #: (*String arguments, ?input: String) -> String
     def git_bytes(*arguments, input: "") = without_password { Command.bytes(*command(arguments), chdir: @folder, input:) }
 
+    # For output too large to hold at once, in parts that end with the separator; the input goes to Git as it is.
+    #: (*String arguments, separator: String, input: String) { (String part) -> void } -> void
+    def git_parts(*arguments, separator:, input:, &) = without_password { Command.each_part(*command(arguments), chdir: @folder, separator:, input:, &) }
+
     # An address can be an argument, or stand in the output of Git, so no error shows its password.
-    #: () { () -> String } -> String
+    #: [T] () { () -> T } -> T
     def without_password
       yield
     rescue Command::Failure => error

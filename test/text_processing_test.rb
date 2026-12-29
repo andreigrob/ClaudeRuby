@@ -81,6 +81,26 @@ class TextProcessingTest < Minitest::Test
     assert_match(/exited with status 3: broken/, error.message)
   end
 
+  ECHO = "$stdin.binmode; $stdout.binmode; IO.copy_stream($stdin, $stdout)".freeze
+
+  # Two megabytes go in while they come out: a program that waits for its output to be read does not stop the input.
+  def test_each_part_yields_the_parts_and_sends_the_input_as_it_is
+    parts = (1..2000).map { |number| "#{number}\r\n\0#{'x' * 1000}" }
+    seen = []
+    ClaudeRuby::Command.each_part(RbConfig.ruby, "-e", ECHO, separator: "|", input: "#{parts.join('|')}|unended") { |part| seen << part }
+    assert_equal parts, seen
+  end
+
+  # The program ends without reading its input, which is larger than a pipe holds: the exit status is the error, not
+  # the write to the closed pipe.
+  def test_each_part_raises_after_the_parts_that_came_before
+    seen = []
+    error = assert_raises(ClaudeRuby::Command::Failure) do
+      ClaudeRuby::Command.each_part(RbConfig.ruby, "-e", "print %q(a|b|c); warn %q(broken); exit 3", separator: "|", input: "x" * 4_000_000) { |part| seen << part }
+    end
+    assert_equal [%w[a b], 3, "broken"], [seen, error.status, error.reason]
+  end
+
   def test_diff_of_equal_texts_is_empty
     assert_empty ClaudeRuby::Diff.lines("a\nb\n", "a\nb\n")
   end
