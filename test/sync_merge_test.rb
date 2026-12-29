@@ -417,6 +417,76 @@ class SyncMergeTest < Minitest::Test
     assert_empty Dir.glob(File.join(@folder, ".git/claude_rb-*"))
   end
 
+  # Gives the files their texts when Git is about to change them, as a stop at a full disk leaves them, so that Git refuses
+  # the merge, and runs the block there too. Returns the error of the stop and the number of runs of `git cat-file`.
+  def stop_with(texts, repository: ClaudeRuby::Repository.new(@folder), &before)
+    folder = @folder
+    reads = 0
+    repository.define_singleton_method(:command) do |arguments|
+      reads += 1 if arguments.first == "cat-file"
+      super(arguments)
+    end
+    repository.define_singleton_method(:git) do |*arguments, **options|
+      if arguments.first(2) == %w[read-tree -m]
+        texts.each { |name, text| File.binwrite(File.join(folder, name), text) }
+        before&.call
+      end
+      super(*arguments, **options)
+    end
+    [assert_raises(ClaudeRuby::Command::Failure, ClaudeRuby::Repository::Error) { repository.merge_upstream }, reads]
+  end
+
+  def test_a_stopped_merge_reads_the_changed_files_with_one_git_process
+    names = (1..20).map { |number| "f#{number}.md" }
+    share(*names)
+    names.each { |name| write(name, "new\n", folder: @other) }
+    push_other("z.md", "new\n")
+    _, reads = stop_with((names + ["z.md"]).to_h { |name| [name, "new\n"] })
+    assert_equal [1, "", "old\n"], [reads, git("status", "--porcelain"), read("f20.md")]
+    refute_path_exists File.join(@folder, "z.md")
+  end
+
+  # An error of the system while Git reads the objects, such as EINVAL from a pipe on Windows, counts each file as not
+  # from the change, so that all of them are put back and the message names the folder with the copies.
+  def test_an_error_of_the_system_while_git_reads_the_objects_puts_the_files_back
+    share("f1.md", "f2.md")
+    %w[f1.md f2.md].each { |name| write(name, "new\n", folder: @other) }
+    push_other("z.md", "new\n")
+    repository = ClaudeRuby::Repository.new(@folder)
+    repository.define_singleton_method(:git_parts) { |*, **| raise Errno::EINVAL, "write" }
+    error, = stop_with(%w[f1.md f2.md z.md].to_h { |name| [name, "new\n"] }, repository:)
+    assert_match(/the merge was stopped.*claude_rb-/m, error.message)
+    assert_equal ["", "old\n", "old\n"], [git("status", "--porcelain"), read("f1.md"), read("f2.md")]
+  end
+
+  # A link holds the object as it is, a file the object after its filters, or the beginning of it. A filter that fails, a
+  # missing object and a text of the user are not from the change, and none of them stops the others. A path that starts
+  # with a blank or a tab gets its own attributes, not those of the path without them.
+  def test_each_file_of_a_stopped_merge_is_judged_on_its_own
+    write(".gitattributes", "*.txt eol=crlf\na-broken.dat filter=broken\n?lead.txt -text\n?tab.txt -text\n")
+    blank = Gem.win_platform? ? [" lead.txt"] : [" lead.txt", "\ttab.txt"] # Windows has no tab in a name
+    share("b.txt", "c.md", "gone.md", "mine.md", *blank)
+    added = { "a-broken.dat" => "new\n", "d with blanks.md" => "new\n", "\u00e4\u00df.md" => "new\n", "z.md" => "new\n" }
+    added["e\nline.md"] = "new\n" unless Gem.win_platform? # Windows has no newline in a name
+    { "b.txt" => "new\n", "c.md" => "new text\n", "gone.md" => "new gone\n", "mine.md" => "new\n", **blank.to_h { |name| [name, "new\n"] }, **added }.each { |name, text| write(name, text, folder: @other) }
+    File.symlink("two\nlines", File.join(@other, "link.txt")) unless Gem.win_platform? # a filter would end its lines in CRLF
+    push_other("mine.md", "theirs\n")
+    # Global, after the other clone is done: a sandbox can run Git reads without the programs that .git/config names.
+    git("config", "--global", "filter.broken.smudge", "false")
+    git("config", "--global", "filter.broken.required", "true")
+    texts = { "b.txt" => "new\r\n", "c.md" => "new te", "gone.md" => "new gone\n", "mine.md" => "mine\n", **blank.to_h { |name| [name, "new\n"] }, **added }
+    error, reads = stop_with(texts) do
+      File.symlink("two\nlines", File.join(@folder, "link.txt")) unless Gem.win_platform?
+      object = git("rev-parse", "@{upstream}:gone.md").then { |id| File.join(@folder, ".git/objects", id[0, 2], id[2..]) }
+      File.chmod(0o644, object)
+      File.delete(object)
+    end
+    found = Dir.glob("**/*", base: Dir.glob(File.join(@folder, ".git/claude_rb-*/found")).first.to_s).sort
+    assert_equal [%w[a-broken.dat gone.md mine.md], (Gem.win_platform? ? 2 : 3) + blank.size], [found, reads], error.message
+    assert_equal ["", "old\n", "old\n", "old\n", *blank.map { "old\n" }], [git("status", "--porcelain"), read("b.txt"), read("c.md"), read("mine.md"), *blank.map { |name| read(name) }]
+    assert_empty [*added.keys, "link.txt"].select { |name| ClaudeRuby::Path.entry(@folder, name) }
+  end
+
   def test_a_file_that_others_add_outside_a_sparse_checkout_stays_on_the_remote
     share("in/f.md", "out/g.md")
     git("sparse-checkout", "set", "in")

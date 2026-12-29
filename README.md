@@ -128,11 +128,13 @@ Cli.run: (Array[String] argv, ?err: _Output) -> Integer
 ```rbs
 Command.capture: (*String command, ?chdir: String, ?input: String, ?env: Hash[String, String]) -> String
 Command.bytes: (*String command, ?chdir: String, ?input: String, ?env: Hash[String, String]) -> String
+Command.each_part: (*String command, separator: String, ?chdir: String, ?input: String) { (String part) -> void } -> void
 Command.combined: (*String command) -> [String, Integer?]
 ```
 
 - `Command.capture`: The standard output of `command`, read as bytes, in UTF-8, with CRLF turned into LF; `input` goes to its standard input, and `env` adds variables to its environment.
 - `Command.bytes`: The standard output of `command` as it is, in binary: for output that can hold any encoding.
+- `Command.each_part`: Yields the standard output of `command` in parts, each up to `separator` and without it, in binary, while `input` goes as it is to its standard input from another thread, so that neither side waits for the other: for output too large to hold at once.
 - `Command.combined`: The standard output and error output of `command` in one text, in the order it printed them, in UTF-8 and LF, and its exit status: for programs whose failure is a result.
 
 ### Commit
@@ -272,7 +274,7 @@ Mutant.run: [T] (Array[Change] changes) { () -> T } -> T
 
 ```rbs
 Originals#same?: (String path) -> bool
-Originals#restore: () { (String path) -> boolish } -> Array[String]
+Originals#restore: () { (Array[String] paths) -> Array[String] } -> Array[String]
 ```
 
 - `Originals#same?`: Whether the folder has at the path what was copied: nothing, a folder, or a file of the same kind, mode and content.

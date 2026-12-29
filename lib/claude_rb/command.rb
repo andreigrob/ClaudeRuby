@@ -45,8 +45,43 @@ module ClaudeRuby
       output, error, status = start(command, chdir) { Open3.capture3(*program, chdir:, stdin_data: Lf.lf(input), binmode: true) }
       return output if status.success?
 
+      raise failure(command, error, status, output)
+    end
+
+    # Yields the standard output of `command` in parts, each up to `separator` and without it, in binary, while `input`
+    # goes as it is to its standard input from another thread, so that neither side waits for the other: for output too
+    # large to hold at once. A last part without the separator is left out, because the program did not end it. Raises
+    # Failure as `bytes` does, after the parts that came before. O(n) time in the output; it holds one part at a time.
+    #: (*String command, separator: String, ?chdir: String, ?input: String) { (String part) -> void } -> void
+    def self.each_part(*command, separator:, chdir: Dir.pwd, input: "")
+      start(command, chdir) do
+        Open3.popen3(*command, chdir:) do |stdin, stdout, stderr, process|
+          [stdin, stdout, stderr].each(&:binmode)
+          error = Thread.new { stderr.read }
+          writer = Thread.new { feed(stdin, input) }
+          stdout.each_line(separator) { |part| yield part.delete_suffix(separator) if part.end_with?(separator) }
+          writer.join
+          status = process.value
+          raise failure(command, error.value, status) unless status.success?
+        end
+      end
+    end
+
+    # Writes the input and closes the pipe. A program that ends before it reads everything leaves the rest: its exit
+    # status says why. Any error of the pipe goes there, because Windows can raise EINVAL where Linux raises EPIPE.
+    #: (IO pipe, String input) -> void
+    def self.feed(pipe, input)
+      pipe.write(input)
+    rescue SystemCallError, IOError
+      nil
+    ensure
+      pipe.close unless pipe.closed?
+    end
+
+    #: (Array[String] command, String error, Process::Status status, ?String output) -> Failure
+    def self.failure(command, error, status, output = "")
       reason = error.force_encoding(Encoding::UTF_8).scrub.strip
-      raise Failure.new("#{command.join(' ')} exited with status #{status.exitstatus}: #{reason}", reason, status.exitstatus, output)
+      Failure.new("#{command.join(' ')} exited with status #{status.exitstatus}: #{reason}", reason, status.exitstatus, output)
     end
 
     # The standard output and error output of `command` in one text, in the order it printed them, in UTF-8 and
@@ -66,6 +101,6 @@ module ClaudeRuby
     rescue Errno::ENOENT
       raise Missing, "#{command.first} was not found; install it, or add its folder to PATH."
     end
-    private_class_method :start
+    private_class_method :start, :feed, :failure
   end
 end
