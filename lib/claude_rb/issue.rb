@@ -37,25 +37,33 @@ module ClaudeRuby
     end
 
     # Lists the issues, open and closed, that match any of the search terms, each once, by number.
-    # One gh call per term; O(k·m) time for k terms of at most m results.
+    # One REST search per term, of its first 100 results; O(k·m) time for k terms of at most m results.
+    # REST, not `gh issue list`: that one asks through GraphQL, which some hosts and sessions refuse. The advanced search
+    # is the one that gh uses; the older one finds other issues for a quoted term. The parentheses keep an OR in a term
+    # from reaching the issues of other repositories.
     #: (String repo, Array[String] terms, ?gh: Gh) -> Array[Found]
     def self.search(repo, terms, gh: Gh.new)
       raise ArgumentError, "Give at least one search term." if terms.empty?
 
       found = terms.flat_map do |term|
-        gh.json("issue", "list", "--repo", repo, "--state", "all", "--search", term, "--json", "number,title,state,url", "--limit", "100")
-      end
+        gh.json("api", "-X", "GET", "search/issues", "-f", "q=( #{term} ) repo:#{repo} is:issue",
+                "-f", "advanced_search=true", "-f", "per_page=100").fetch("items")
+      end.reject { |item| item.key?("pull_request") } # a term with is:pr finds pull requests in spite of is:issue
+      # REST writes the state in lower case; Found keeps the OPEN and CLOSED of gh issue list, which callers compare.
       found.to_h { |item| [item["number"], item] }.values.sort_by { |item| item["number"] }.map do |item|
-        Found.new(number: item["number"], title: item["title"], state: item["state"], url: item["url"])
+        Found.new(number: item["number"], title: item["title"], state: item["state"].upcase, url: item["html_url"])
       end
     end
 
     # Returns the posts whose title matches no issue that the author filed, open or closed.
-    # One gh call; O(n + m) time for n posts and m filed issues (a Set of titles).
+    # One REST list of all pages, which gh joins into one array; O(n + m) time for n posts and m filed
+    # issues (a Set of titles). The list also holds the pull requests of the author, which have the key
+    # pull_request: a draft named like one of them is still unfiled.
     #: (String repo, Array[Draft::Post] posts, author: String, ?gh: Gh) -> Array[Draft::Post]
     def self.unfiled(repo, posts, author:, gh: Gh.new)
-      filed = gh.json("issue", "list", "--repo", repo, "--author", author, "--state", "all", "--json", "title", "--limit", "1000")
-                .to_set { |item| item["title"] }
+      filed = gh.json("api", "-X", "GET", "--paginate", "repos/#{repo}/issues",
+                      "-f", "creator=#{author}", "-f", "state=all", "-f", "per_page=100")
+                .reject { |item| item.key?("pull_request") }.to_set { |item| item["title"] }
       posts.reject { |post| filed.include?(post.title) }
     end
 

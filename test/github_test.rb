@@ -53,16 +53,21 @@ class GithubTest < Minitest::Test
     end
   end
 
-def found(repo, number, created)
-  { "repository" => { "nameWithOwner" => repo }, "number" => number, "title" => "t#{number}", "state" => "merged",
-    "url" => "https://github.com/#{repo}/pull/#{number}", "createdAt" => created }
+# One item of a REST search for pull requests; merged_at is nil while the pull request is not merged.
+def found(repo, number, created, state: "closed", merged_at: "2026-12-21T09:00:00Z")
+  { "repository_url" => "https://api.github.com/repos/#{repo}", "number" => number, "title" => "t#{number}", "state" => state,
+    "html_url" => "https://github.com/#{repo}/pull/#{number}", "created_at" => created, "pull_request" => { "merged_at" => merged_at } }
 end
 
 def test_search_lists_the_pull_requests_of_one_utc_day_in_creation_order
-  gh = FakeGh.new(JSON.generate([found("o/b", 9, "2026-12-20T15:00:00Z"), found("o/a", 3, "2026-12-20T01:00:00Z")]))
+  items = [found("o/b", 9, "2026-12-20T15:00:00Z"), found("o/a", 3, "2026-12-20T01:00:00Z", state: "open", merged_at: nil),
+           found("o/c", 5, "2026-12-20T20:00:00Z", merged_at: nil)]
+  gh = FakeGh.new(JSON.generate("items" => items))
   prs = ClaudeRuby::PR.search(author: "me", created: Date.new(2026, 12, 20), gh:)
-  assert_equal [["o/a", 3], ["o/b", 9]], prs.map { |pr| [pr.repo, pr.number] }
-  assert_equal %w[search prs --author me --created 2026-12-20], gh.calls.first[0].first(6)
+  assert_equal [["o/a", 3, "open"], ["o/b", 9, "merged"], ["o/c", 5, "closed"]], prs.map { |pr| [pr.repo, pr.number, pr.state] }
+  assert_equal "https://github.com/o/a/pull/3", prs.first.url
+  assert_equal ["api", "-X", "GET", "search/issues", "-f", "q=is:pr author:me created:2026-12-20", "-f", "per_page=100"],
+               gh.calls.first[0], "the whole call: its query and the limit of 100 results"
 end
 
 def test_search_requires_a_date
@@ -235,13 +240,16 @@ end
     assert_empty gh.calls
   end
 
-  def issue_found(number, title) = { "number" => number, "title" => title, "state" => "OPEN", "url" => "https://github.com/o/r/issues/#{number}" }
+  # One item of the REST answer for an issue, which writes the state in lower case.
+  def issue_found(number, title, state = "open") = { "number" => number, "title" => title, "state" => state, "html_url" => "https://github.com/o/r/issues/#{number}" }
 
   def test_issue_search_merges_the_terms_without_duplicates_in_number_order
-    gh = FakeGh.new(JSON.generate([issue_found(9, "b"), issue_found(3, "a")]), JSON.generate([issue_found(3, "a")]))
-    found = ClaudeRuby::Issue.search("o/r", %w[Dispose read-only], gh:)
-    assert_equal [3, 9], found.map(&:number), "each issue once, by number"
-    assert_equal %w[issue list --repo o/r --state all --search read-only], gh.calls.last[0].first(8)
+    gh = FakeGh.new(JSON.generate("items" => [issue_found(9, "b", "closed"), issue_found(3, "a")]), JSON.generate("items" => [issue_found(3, "a"), issue_found(6, "c").merge("pull_request" => {})]))
+    found = ClaudeRuby::Issue.search("o/r", ["Dispose", "read-only OR frozen"], gh:)
+    assert_equal [[3, "OPEN"], [9, "CLOSED"]], found.map { |issue| [issue.number, issue.state] }, "each issue once, by number, and no pull request"
+    assert_equal "https://github.com/o/r/issues/3", found.first.url
+    assert_equal ["api", "-X", "GET", "search/issues", "-f", "q=( read-only OR frozen ) repo:o/r is:issue", "-f", "advanced_search=true", "-f", "per_page=100"],
+                 gh.calls.last[0], "the whole call: its query and the limit of 100 results per term"
   end
 
   def test_issue_search_refuses_no_terms_and_sends_nothing
@@ -251,11 +259,13 @@ end
   end
 
   def test_issue_unfiled_keeps_the_posts_whose_title_was_not_filed
-    gh = FakeGh.new(JSON.generate([issue_found(5, "Proposal: one table")]))
+    pull_request = issue_found(6, "Second proposal").merge("pull_request" => { "merged_at" => nil })
+    gh = FakeGh.new(JSON.generate([issue_found(5, "Proposal: one table"), pull_request]))
     other = ClaudeRuby::Draft::Post.new(title: "Second proposal", body: ClaudeRuby::Draft.new("Body."))
     unfiled = ClaudeRuby::Issue.unfiled("o/r", [post, other], author: "me", gh:)
-    assert_equal ["Second proposal"], unfiled.map(&:title), "only drafts whose title is not filed"
-    assert_equal %w[issue list --repo o/r --author me --state all], gh.calls.first[0].first(8)
+    assert_equal ["Second proposal"], unfiled.map(&:title), "only drafts whose title no issue has; a pull request is no issue"
+    assert_equal ["api", "-X", "GET", "--paginate", "repos/o/r/issues", "-f", "creator=me", "-f", "state=all", "-f", "per_page=100"],
+                 gh.calls.first[0], "the whole call: all pages, and state=all, without which REST lists only open issues"
   end
 
   def test_pr_open_sends_lf_and_reads_the_body_back
