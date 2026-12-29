@@ -202,14 +202,20 @@ class SyncTest < Minitest::Test
     assert_refused("b.md:1 of commit")
   end
 
+  # Also a user name with a "/", which makes Git take the password for a part of the path (L-297), so the message marks
+  # what follows as not the host of Git, and a scheme in capitals.
   def test_a_refused_push_does_not_show_a_password_that_a_hook_prints
     hook = File.join(@folder, ".git/hooks/pre-push")
-    ClaudeRuby::Text.write(hook, "#!/bin/sh\necho 'to https://user:#{PASSWORD}@example.com/x.git' >&2\nexit 1\n")
-    File.chmod(0o755, hook)
     write("a.md", "two\n")
-    error = assert_raises(ClaudeRuby::Command::Failure) { sync }
-    assert_includes error.message, "to https://example.com/x.git"
-    assert_nil error.cause, "the first error holds the password"
+    { "https://user" => "https://", "https://us/er" => "https://***@", "HTTPS://us/er" => "HTTPS://***@",
+      "https://us?er" => "https://***@", "https://user:a#b" => "https://***@", "https://us@er" => "https://***@" }.each do |start, shown|
+      ClaudeRuby::Text.write(hook, "#!/bin/sh\necho 'to #{start}:#{PASSWORD}@example.com/x.git' >&2\nexit 1\n")
+      File.chmod(0o755, hook)
+      error = assert_raises(ClaudeRuby::Command::Failure) { sync }
+      assert_includes error.message, "to #{shown}example.com/x.git", start
+      refute_includes error.message, PASSWORD, start
+      assert_nil error.cause, "the first error holds the password"
+    end
   end
 
   def test_sends_no_tag_that_no_check_has_read
