@@ -178,6 +178,21 @@ class BackupTest < Minitest::Test
     assert_empty git("for-each-ref", folder: @store)
   end
 
+  # Backup reads the branches of the remote before the checks, so the remote has to answer: its address has the shape of
+  # one of GitHub, and a stand-in for ssh runs the command of Git in the test folder. The answer of the check alone then
+  # stops the push.
+  def test_a_public_repository_is_refused_with_the_private_check
+    remote = File.join(@dir, "o/r.git")
+    git("init", "-q", "--bare", remote, folder: @dir)
+    ENV.update("GIT_SSH_VARIANT" => "simple", "GIT_SSH_COMMAND" => %(serve() { cd "#{@dir}" && eval "git ${2#git-}"; }; serve))
+    git("remote", "set-url", "store", "127.0.0.1:o/r.git")
+    gh = FakeGh.new("public")
+    error = assert_raises(ClaudeRuby::Backup::Error) { backup(checks: [:private], gh:) }
+    assert_includes error.message, "127.0.0.1:o/r.git is public, not private"
+    assert_equal [%w[api --hostname 127.0.0.1 repos/o/r]], gh.questions
+    assert_empty git("for-each-ref", folder: remote)
+  end
+
   def test_two_worktrees_with_one_name_are_refused
     add_worktree("x/same", "-b", "one").then { |folder| write("a.md", "1\n", folder:) }
     add_worktree("y/same", "-b", "two").then { |folder| write("a.md", "2\n", folder:) }
