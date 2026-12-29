@@ -43,16 +43,18 @@ module ClaudeRuby
     end
 
     # The pull requests that `author` created on the UTC day `created` (a Date), oldest first.
-    # GitHub search reads the date in UTC. O(n log n) for n results.
+    # One REST search, of its first 100 results; GitHub search reads the date in UTC. O(n log n) for n results.
+    # REST, not `gh search prs`: that one also asks through GraphQL, which some hosts and sessions refuse.
     #: (author: String, created: Date, ?gh: Gh) -> Array[Found]
     def self.search(author:, created:, gh: Gh.new)
       raise ArgumentError, "created must be a Date, not #{created.class}." unless created.is_a?(Date)
 
-      found = gh.json("search", "prs", "--author", author, "--created", created.iso8601,
-                      "--json", "repository,number,title,state,url,createdAt", "--limit", "100")
-      found.sort_by { |item| item["createdAt"] }.map do |item|
-        Found.new(repo: item["repository"]["nameWithOwner"], number: item["number"], title: item["title"],
-                  state: item["state"], url: item["url"])
+      found = gh.json("api", "-X", "GET", "search/issues", "-f", "q=is:pr author:#{author} created:#{created.iso8601}",
+                      "-f", "per_page=100").fetch("items")
+      # REST calls a merged pull request closed and gives the time of the merge; Found keeps the merged of gh search prs.
+      found.sort_by { |item| item["created_at"] }.map do |item|
+        Found.new(repo: item["repository_url"].split("/").last(2).join("/"), number: item["number"], title: item["title"],
+                  state: item.dig("pull_request", "merged_at") ? "merged" : item["state"], url: item["html_url"])
       end
     end
 
