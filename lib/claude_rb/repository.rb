@@ -54,9 +54,13 @@ module ClaudeRuby
       check_commit
     end
 
-    # Stages every change that .gitignore allows, and returns the changed paths.
+    # Stages every change that .gitignore allows, and returns the changed paths. In a sparse checkout, these are also new
+    # and changed files outside its definition, which `git add -A` alone refuses or leaves out, but no deletion there: a
+    # file that is only absent here stays in the repository. Git applies the definition in the second step. The first step
+    # stops at a deleted file with a conflict, so other checkouts leave it out. It needs Git 2.34.
     #: () -> Array[String]
     def stage
+      git("add", "--sparse", "--ignore-removal", ".") if setting("core.sparseCheckout", "--type=bool") == "true"
       git("add", "-A")
       git("diff", "--cached", "--no-renames", "--name-only", "-z").split("\0")
     end

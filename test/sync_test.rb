@@ -248,6 +248,38 @@ class SyncTest < Minitest::Test
     assert_equal [".gitignore"], sync
   end
 
+  def test_a_new_file_outside_a_sparse_checkout_is_pushed_and_a_file_that_is_not_checked_out_stays
+    commit_file("in/f.md", "old\n")
+    commit_file("out/g.md", "old\n")
+    git("sparse-checkout", "set", "in")
+    write("in/f.md", "changed\n")
+    write("out/new.md", "new\n")
+    assert_equal %w[in/f.md out/new.md], sync
+    assert_equal %w[changed old new], %w[in/f.md out/g.md out/new.md].map { |name| git("show", "main:#{name}", folder: @remote) }
+  end
+
+  # Git clears its mark of a file that is not checked out when it sees the file in the folder, so the file then looks deleted.
+  def test_a_file_that_was_deleted_outside_a_sparse_checkout_stays_on_the_remote
+    %w[in/f.md in/g.md out/g.md].each { |name| commit_file(name, "old\n") }
+    git("sparse-checkout", "set", "in")
+    write("out/g.md", "old\n")
+    assert_empty sync
+    %w[in/f.md out/g.md].each { |name| File.delete(File.join(@folder, name)) }
+    assert_equal ["in/f.md"], sync
+    assert_equal %w[in/g.md out/g.md], git("ls-tree", "-r", "--name-only", "main", "in", "out", folder: @remote).split
+    git("rm", "-q", "--sparse", "out/g.md")
+    assert_equal ["out/g.md"], sync, "a deletion that was staged by hand is sent"
+  end
+
+  def test_a_conflict_that_was_resolved_by_deleting_the_file_is_pushed
+    write("a.md", "stashed\n")
+    git("stash", "-q")
+    commit_file("a.md", "committed\n")
+    assert_raises(ClaudeRuby::Command::Failure) { git("stash", "pop", "-q") }
+    File.delete(File.join(@folder, "a.md"))
+    assert_equal ["a.md"], sync
+  end
+
   def test_a_secret_is_refused_by_default_and_named_by_place_only
     before = head
     write("a.md", "one\ntwo\n#{SECRET}\n")
