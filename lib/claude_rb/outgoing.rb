@@ -46,10 +46,12 @@ module ClaudeRuby
     end
 
     # What a push would still change, one line per address and branch. The "+" makes Git report a remote that has moved as a
-    # state and not as a failure; a dry run changes nothing.
+    # state and not as a failure; a dry run changes nothing. An empty remote does not show its object format before
+    # the push, so Git can refuse this question for it.
     #: (*String refspecs) -> Array[String]
     def missing_states(*refspecs)
-      git(*PUSH, "--no-recurse-submodules", "--dry-run", "--porcelain", "--no-verify", @remote, *refspecs.map { |refspec| "+#{refspec}" })
+      ask(*PUSH, "--no-recurse-submodules", "--dry-run", "--porcelain", "--no-verify", @remote, *refspecs.map { |refspec| "+#{refspec}" },
+          problem: "what #{remote_name} has after the push cannot be read")
         .lines(chomp: true).select { |line| line.include?("\t") }.map { |line| line.tr("\t", " ") }.reject { |state| state.start_with?(UP_TO_DATE) }
     end
 

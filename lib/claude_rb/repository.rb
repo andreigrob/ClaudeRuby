@@ -471,12 +471,12 @@ module ClaudeRuby
       end
     end
 
-    # The answer of git, or an Error with the problem when git has none.
+    # The answer of git, or an Error in one line with the problem when git has none.
     #: (*String arguments, problem: String) -> String
     def ask(*arguments, problem:)
       git(*arguments).strip
     rescue Command::Failure => error
-      reason = error.reason.empty? ? "" : " (git: #{error.reason})"
+      reason = error.reason.empty? ? "" : " (git: #{error.reason.gsub(/\s*\n\s*/, " ")})"
       raise Error, "#{@folder}: #{problem}#{reason}."
     end
 
