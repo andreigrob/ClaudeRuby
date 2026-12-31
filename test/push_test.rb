@@ -58,6 +58,16 @@ class PushTest < Minitest::Test
     assert_includes error.message, "does not have #{git('rev-parse', 'HEAD')} at refs/heads/topic"
   end
 
+  # Git explains a missing repository in several lines, with an empty one between them.
+  def test_a_remote_that_does_not_answer_after_the_push_is_named_in_one_line
+    hook = File.join(@remote, "hooks", "post-receive")
+    File.binwrite(hook, "#!/bin/sh\nrm HEAD\n")
+    File.chmod(0o755, hook)
+    message = assert_raises(ClaudeRuby::Repository::Error) { push.run }.message
+    assert_match(/\A#{Regexp.escape("#{@folder}: what backup has after the push cannot be read (git: ")}\S.*\S \S.*\)\.\z/, message)
+    refute_includes message, "  "
+  end
+
   def test_a_tag_with_the_name_of_the_branch_does_not_change_the_target
     git("tag", "topic")
     push.run

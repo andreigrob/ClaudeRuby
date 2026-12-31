@@ -351,6 +351,21 @@ class BackupTest < Minitest::Test
     assert_kind_of ClaudeRuby::Backup::Copies, ClaudeRuby::Backup::Copies.new(clone, store, nil)
   end
 
+  # Git refuses the push and the question after it. The remote is an address with a password, which an alias leads to the
+  # empty store.
+  def test_the_error_for_an_empty_remote_of_another_object_format_is_one_line_without_the_command_and_the_password
+    [%w[sha1 sha256], %w[sha256 sha1]].each do |ours, theirs|
+      clone = repository("clone-#{ours}", ours)
+      store = repository("empty-#{theirs}.git", theirs, bare: true, commit: false)
+      address = "https://user:#{PASSWORD}@example.com/x.git"
+      git("config", "url.#{store}.insteadOf", address, folder: clone)
+      message = assert_raises(ClaudeRuby::Repository::Error, ours) { ClaudeRuby::Backup.new(clone, address).run }.message
+      start = "#{clone}: what https://example.com/x.git has after the push cannot be read (git: "
+      assert_match(/\A#{Regexp.escape(start)}\S.*\)\.\z/, message)
+      ["--porcelain", PASSWORD].each { |hidden| refute_includes message, hidden }
+    end
+  end
+
   # A failure to read the format of the clone is not taken for a remote that cannot be read.
   def test_a_clone_whose_object_format_cannot_be_read_is_named
     clone = repository("clone", "sha1")
