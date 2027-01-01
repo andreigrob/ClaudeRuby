@@ -1,6 +1,7 @@
 require_relative "config"
 require_relative "commit"
 require_relative "file_lock"
+require_relative "incoming"
 require_relative "repository"
 require_relative "sync/private_check"
 require_relative "sync/secret_check"
@@ -28,14 +29,16 @@ module ClaudeRuby
     end
 
     # In the message, {files} stands for the path of the changed file, or for their number. `remote` says what happens
-    # when others have pushed: refuse, or merge their commits.
-    #: (String folder, ?message: String?, ?checks: Array[Symbol]?, ?remote: Symbol?, ?gh: Gh) -> void
-    def initialize(folder, message: nil, checks: nil, remote: nil, gh: Gh.new)
+    # when others have pushed: refuse, or merge their commits. With `incoming`, a merge may bring only what Incoming
+    # allows. No setting of the file holds it, because the others could change the file, and get it in their clones too.
+    #: (String folder, ?message: String?, ?checks: Array[Symbol]?, ?remote: Symbol?, ?incoming: Array[String]?, ?gh: Gh) -> void
+    def initialize(folder, message: nil, checks: nil, remote: nil, incoming: nil, gh: Gh.new)
       settings = Config.for(folder, "sync")
       @folder = Path.from(folder) #: String
       @message = (message || settings["message"] || DEFAULT_MESSAGE).to_s #: String
       @checks = Sync.checks(checks || settings["checks"], gh) #: Array[_SyncCheck]
       @remote = Config.choice([remote || settings["remote"] || :refuse], Config::REMOTE_MODES, "remote mode").first #: Symbol?
+      @incoming = incoming && Incoming.new(incoming) #: Incoming?
       @subject_limit = Config.for(folder, "commit")["subject_limit"] || Commit::SUBJECT_LIMIT #: Integer
     end
 
@@ -56,7 +59,7 @@ module ClaudeRuby
         check(repository, "committed or pushed")
         repository.commit(commit_message(paths))
       end
-      repository.merge_upstream if @remote == :merge
+      repository.merge_upstream(incoming: @incoming) if @remote == :merge
       if repository.unsent?
         check(repository, "pushed") if paths.empty? || @remote == :merge
         repository.push

@@ -96,6 +96,79 @@ class SyncMergeTest < Minitest::Test
     assert_equal theirs, head(@remote)
   end
 
+  def test_only_changes_in_the_named_folders_are_merged
+    theirs = push_other("items/7/theirs.md", "x\n")
+    write("a.md", "two\n")
+    assert_equal ["a.md"], sync(incoming: %w[other items !their !theirs.md.txt])
+    assert_equal ["x", theirs], [on_remote("items/7/theirs.md"), git("rev-parse", "main^2", folder: @remote)]
+  end
+
+  # Each case has a name that only looks like the folder, or a file of the rules of this folder.
+  def test_a_change_outside_of_the_named_folders_is_refused_and_nothing_changes
+    %w[a.md items.md items-2/x.md Items/x.md sub/items/x.md .claude_rb.yml items/RULES.md items/7/rules.md items/.tool/x.md].each do |name|
+      id = git("hash-object", "-w", "--stdin", folder: @other, input: "theirs\n")
+      git("update-index", "--add", "--cacheinfo", "100644,#{id},#{name}", folder: @other) # keeps the letter case on Windows
+      git("commit", "-q", "-m", "Add", folder: @other)
+      git("push", "-q", folder: @other)
+      theirs = head(@other)
+      commit_file("mine.md", "#{name}\n")
+      before = head
+      message = assert_raises(ClaudeRuby::Repository::Error, name) { sync(incoming: %w[items !RULES.md !.tool]) }.message
+      assert_includes message, "others changed #{name}, and only plain files below items without the names rules.md, .tool are", name
+      assert_equal [before, "", theirs], [head, git("status", "--porcelain"), head(@remote)], name
+      git("reset", "-q", "--hard", "HEAD~1", folder: @other)
+      git("push", "-q", "--force", folder: @other)
+    end
+  end
+
+  def test_a_deleted_file_outside_of_the_named_folders_is_refused
+    git("rm", "-q", "a.md", folder: @other)
+    push_other("items/x.md", "x\n")
+    assert_includes assert_raises(ClaudeRuby::Repository::Error) { sync(incoming: ["items"]) }.message, "others changed a.md"
+    assert_path_exists File.join(@folder, "a.md")
+  end
+
+  def test_a_file_moved_into_a_named_folder_counts_at_its_old_place
+    FileUtils.mkdir_p(File.join(@other, "items"))
+    git("mv", "a.md", "items/a.md", folder: @other)
+    push_other("items/x.md", "x\n")
+    assert_includes assert_raises(ClaudeRuby::Repository::Error) { sync(incoming: ["items"]) }.message, "others changed a.md,"
+  end
+
+  def test_a_link_and_a_submodule_in_a_named_folder_are_refused
+    { "120000" => git("hash-object", "-w", "a.md", folder: @other), "160000" => head(@other) }.each do |mode, id|
+      git("update-index", "--add", "--cacheinfo", "#{mode},#{id},items/#{mode}", folder: @other)
+      git("commit", "-q", "-m", "Add", folder: @other)
+      git("push", "-q", folder: @other)
+      assert_includes assert_raises(ClaudeRuby::Repository::Error, mode) { sync(incoming: ["items"]) }.message, "items/#{mode}"
+    end
+  end
+
+  def test_after_a_merge_by_hand_the_next_run_goes_on
+    push_other("b.md", "x\n")
+    write("a.md", "two\n")
+    assert_raises(ClaudeRuby::Repository::Error) { sync(incoming: ["items"]) }
+    git("merge", "-q", "--no-edit", "@{upstream}")
+    assert_empty sync(incoming: ["items"])
+    assert_equal head, head(@remote)
+  end
+
+  def test_the_command_takes_the_folders_after_the_one_to_sync
+    write(".claude_rb.yml", "sync:\n  remote: merge\n")
+    sync
+    git("pull", "-q", folder: @other)
+    push_other("items/7/claim.md", "claim\n")
+    assert_equal [0, "claim"], [ClaudeRuby::Cli.run(["sync", @folder, "items"]), git("show", "HEAD:items/7/claim.md")]
+    push_other("RULES.md", "changed\n")
+    err = StringIO.new
+    assert_equal 1, ClaudeRuby::Cli.run(["sync", @folder, "items"], err:)
+    assert_match(/\Aclaude_rb sync: .*others changed RULES\.md, .*\n\z/, err.string)
+    refute_path_exists File.join(@folder, "RULES.md")
+    assert_equal 0, ClaudeRuby::Cli.run(["sync", @folder]), "without folders, everything is merged"
+    assert_path_exists File.join(@folder, "RULES.md")
+    assert_equal 2, ClaudeRuby::Cli.run(["sync"], err:)
+  end
+
   def test_the_secrets_of_others_are_not_reported
     push_other("theirs.md", "#{SECRET}\n")
     write("a.md", "two\n")
