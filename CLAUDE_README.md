@@ -372,6 +372,7 @@ require "claude_rb"
 
 ClaudeRuby::Sync.new("notes").run # the committed paths
 ClaudeRuby::Sync.new("notes", message: "Save {files}", checks: []).run
+ClaudeRuby::Sync.new("notes", remote: :merge, incoming: ["inbox", "!settings.json"]).run
 ```
 
 A repository chooses its settings in `.claude_rb.yml`; every setting is optional, and an argument of the call wins:
@@ -396,6 +397,7 @@ sync:
 - In a sparse checkout, which needs Git 2.34, new and changed files outside the checked-out part are sent too. The deletion of a file there is not sent, because the file can be absent on purpose, so a renamed file stays under its old name too; delete it with `git rm --sparse FILE`, and the next run sends that. Only a file that takes the place of a folder, or a folder that takes the place of a file, removes what was there. With `remote: merge`, a new file there can go from the folder after it was sent, when commits of others are merged; the remote keeps it.
 - With `remote: merge`, which needs Git 2.38, several computers can share a folder. Each run commits, merges what the others pushed, checks everything that it will send, and pushes. A run without a change gets the commits of the others too. The merge is tried first without changing a file. When it has a conflict, the change stays committed and is not pushed, and the message names the files: run `git merge`, resolve the conflict and commit. The same holds when others added a file where an ignored file of this folder is, which a merge of Git would replace, and when they changed the commit of a submodule that is checked out here, because a merge does not update its folder. The merge runs none of the hooks for merges and commits, and signs its commit when `commit.gpgSign` is set. It is refused for a changed file that is marked `assume-unchanged` or `skip-worktree`, which `git status` does not show: save its text, run `git update-index --no-assume-unchanged --no-skip-worktree FILE`, and run it again. A merge that stops, for example at a full disk, is taken back with copies of the old files. A text that nobody can explain, such as one saved in that moment, is not deleted: it moves into a folder `claude_rb-*` of the Git folder, which the message names; after an interrupt with Ctrl-C, look for it there. When the program is ended while Git changes the files, that folder still holds the old ones, and the next run commits what it finds as a change made here: look at `git status` before it.
 - Two runs in one folder wait for each other, as two edits of one file do: for at most `text: lock_timeout` seconds, 30 by default, and then the second one fails.
+- When others who may push are not to change everything, name what their commits may change here, as arguments after the folder or as `incoming:` of `Sync.new`: `claude_rb sync notes inbox '!settings.json'` merges only changes below the folder `inbox`, and none in a file or folder named `settings.json`, in any letter case and at any depth. A folder is written exactly as in the repository. A name that a system can read as another one is refused too, such as `SETTIN~1.JSO` or one with a dot at its end. For a change that is not allowed, or a link or a submodule, nothing here changes, and the message names the files; the own change stays committed and is not pushed. Read `git diff HEAD...@{upstream}`, and run `git merge` to take all of it over. It works only with `remote: merge`, and is no setting of `.claude_rb.yml`: others could change that file, and it would hold in their clones too.
 - A folder that is not ready is refused before anything changes: no repository, a folder inside a larger repository, an unfinished merge or rebase, no branch, no upstream, or no Git identity. `Repository::Error` says how to fix it.
 - The command prints a refusal on one line of the error output, and exits with status 1.
 
@@ -682,9 +684,11 @@ Busy.retry: [T] () { () -> T } -> T
 
 ```rbs
 Cli.run: (Array[String] argv, ?err: _Output) -> Integer
+Cli.takes?: (Array[String] names, Integer count) -> bool
 ```
 
 - `Cli.run`: Runs one subcommand and returns its exit status; a wrong call prints the usage and returns 2, and a refused one prints its reason on one line and returns 1.
+- `Cli.takes?`: Whether a command with these argument names can be called with so many; a last one in brackets can be left out or repeated.
 
 ### Command
 
@@ -805,6 +809,15 @@ Gh#json: (*String args, ?input: String?) -> untyped
 - `Gh#run`: Runs gh and returns its standard output; `input` goes to its standard input with LF newlines.
 - `Gh#json`: Runs gh and parses its output.
 
+### Incoming
+
+```rbs
+Incoming#allow?: (String mode, String path) -> bool
+Incoming#to_s: () -> String
+```
+
+- `Incoming#allow?`: Whether a change that leaves this mode at this path may come in.
+
 ### Issue
 
 ```rbs
@@ -918,7 +931,7 @@ Repository#stage: () -> Array[String]
 Repository#unstage: () -> void
 Repository#commit: (String message) -> void
 Repository#push: () -> void
-Repository#merge_upstream: () -> void
+Repository#merge_upstream: (?incoming: Incoming?) -> void
 Repository#unsent?: () -> bool
 Repository#outgoing_lines: () -> Array[[String, String]]
 Repository#learn_published: () -> bool
@@ -1332,7 +1345,8 @@ classDiagram
   %% layer Library: Sync
   %% layer Checks: Check, SecretCheck, PrivateCheck
   %% layer Repository: Repository
-  %% layer Base: Secrets, Command, Gh, Config, FileLock, Originals
+  %% layer Base: Secrets, Command, Gh, Config, FileLock, Originals, Incoming
+  %% allow dependencies Sync: facade over the settings, the checks, the lock and the repository
   %% allow members Repository: one method per step of a commit and its push, each a few Git commands
   class Cli {
     +run(argv, err)$ Integer
@@ -1359,6 +1373,9 @@ classDiagram
     +unsent?() Boolean
     +outgoing_lines() Array
     +remote_urls() Array
+  }
+  class Incoming {
+    +allow?(mode, path) Boolean
   }
   class Secrets {
     +findings(text)$ Array
@@ -1391,6 +1408,8 @@ classDiagram
   PrivateCheck ..> Gh : reads the visibility
   Repository ..> Command : runs git
   Repository ..> Originals : takes a stop back
+  Sync ..> Incoming : builds from the call
+  Repository ..> Incoming : asks for each change
 ```
 
 ```mermaid
@@ -1403,7 +1422,7 @@ flowchart TD
   checks -- yes --> commit["commit the changes"]
   commit --> mode{"remote: merge?"}
   changed -- no --> mode
-  mode -- yes --> merge["fetch, try the merge, merge; a conflict or an untracked file in the way: raise Repository::Error"]
+  mode -- yes --> merge["fetch, try the merge, merge; a conflict, an untracked file in the way or a change that is not allowed: raise Repository::Error"]
   mode -- no --> waiting{"a waiting commit?"}
   merge --> waiting
   waiting -- no --> done["return the paths"]

@@ -27,8 +27,8 @@ module ClaudeRuby
                                ->(folder, _err) { print_line(Push.new(folder).run) }),
       "script" => Subcommand.new("PROJECT/PURPOSE", "saves standard input as a new time-stamped script under $CLAUDE_RB_SCRIPTS, or scripts/ without it, and prints its path",
                                  ->(target, _err) { print_line(Scripts.save(target, Text.stdin)) }),
-      "sync" => Subcommand.new("FOLDER", "commits what changed in a Git repository and pushes it, when its checks pass",
-                               ->(folder, _err) { Sync.new(folder).run; 0 }),
+      "sync" => Subcommand.new("FOLDER [INCOMING...]", "commits what changed in a Git repository and pushes it, when its checks pass; merges only changes of others below the folders INCOMING, if named, without the names after !",
+                               ->(folder, *incoming, _err) { Sync.new(folder, incoming: (incoming if incoming.any?)).run; 0 }),
       "write" => Subcommand.new("PATH", "writes standard input to a file, in LF, replacing it",
                                 ->(path, _err) { Text.write(path, Text.stdin); 0 })
     }.freeze #: Hash[String, Subcommand]
@@ -42,13 +42,17 @@ module ClaudeRuby
     def self.run(argv, err: $stderr)
       name, *arguments = argv
       subcommand = COMMANDS[name]
-      return usage(err) unless subcommand && arguments.size == subcommand.argument.split.size
+      return usage(err) unless subcommand && takes?(subcommand.argument.split, arguments.size)
 
       subcommand.action.call(*arguments, err)
     rescue *REFUSALS => error
       err.puts "claude_rb #{name}: #{one_line(error.message)}"
       1
     end
+
+    # Whether a command with these argument names can be called with so many; a last one in brackets can be left out or repeated.
+    #: (Array[String] names, Integer count) -> bool
+    def self.takes?(names, count) = names.last.to_s.start_with?("[") ? count >= names.size - 1 : count == names.size
 
     # Prints one line in LF, for a caller that reads it, and returns the exit status 0.
     #: (String text) -> Integer

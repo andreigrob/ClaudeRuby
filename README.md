@@ -119,9 +119,11 @@ Busy.retry: [T] () { () -> T } -> T
 
 ```rbs
 Cli.run: (Array[String] argv, ?err: _Output) -> Integer
+Cli.takes?: (Array[String] names, Integer count) -> bool
 ```
 
 - `Cli.run`: Runs one subcommand and returns its exit status; a wrong call prints the usage and returns 2, and a refused one prints its reason on one line and returns 1.
+- `Cli.takes?`: Whether a command with these argument names can be called with so many; a last one in brackets can be left out or repeated.
 
 ### Command
 
@@ -242,6 +244,15 @@ Gh#json: (*String args, ?input: String?) -> untyped
 - `Gh#run`: Runs gh and returns its standard output; `input` goes to its standard input with LF newlines.
 - `Gh#json`: Runs gh and parses its output.
 
+### Incoming
+
+```rbs
+Incoming#allow?: (String mode, String path) -> bool
+Incoming#to_s: () -> String
+```
+
+- `Incoming#allow?`: Whether a change that leaves this mode at this path may come in.
+
 ### Issue
 
 ```rbs
@@ -355,7 +366,7 @@ Repository#stage: () -> Array[String]
 Repository#unstage: () -> void
 Repository#commit: (String message) -> void
 Repository#push: () -> void
-Repository#merge_upstream: () -> void
+Repository#merge_upstream: (?incoming: Incoming?) -> void
 Repository#unsent?: () -> bool
 Repository#outgoing_lines: () -> Array[[String, String]]
 Repository#learn_published: () -> bool

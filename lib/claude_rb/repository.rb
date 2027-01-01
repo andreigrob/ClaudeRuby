@@ -2,6 +2,7 @@ require "fileutils"
 require "tmpdir"
 require_relative "busy"
 require_relative "command"
+require_relative "incoming"
 require_relative "originals"
 require_relative "path"
 
@@ -78,15 +79,17 @@ module ClaudeRuby
     # Gets what others pushed to the upstream and merges it. The merge is made without a file first, and its tree is then
     # checked out: a conflict, or something that Git could not give back, is named, and nothing changes. `git merge` is not
     # used, because it can stop half-way, and drops local changes of a file that is marked as unchanged. Every step uses the
-    # two commits that are read here, because another program can fetch or commit meanwhile. Needs Git 2.38.
-    #: () -> void
-    def merge_upstream
+    # two commits that are read here, because another program can fetch or commit meanwhile. A change that
+    # `incoming` does not allow is refused. Needs Git 2.38.
+    #: (?incoming: Incoming?) -> void
+    def merge_upstream(incoming: nil)
       git(*FETCH, remote, upstream_ref)
       ours, theirs = %w[HEAD @{upstream}].map { |name| git("rev-parse", name).strip } #: [String, String]
       return unless commits?("#{ours}..#{theirs}")
 
       tree = merged_tree(ours, theirs)
       changes = changes_between(ours, tree)
+      check_incoming(changes, incoming) if incoming
       check_submodules(changes)
       check_untracked(changes)
       merged = commits?("#{theirs}..#{ours}") ? merge_commit(tree, ours, theirs) : theirs
@@ -186,6 +189,16 @@ module ClaudeRuby
     def changes_between(before, after)
       git("diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", before, after).split("\0")
         .each_slice(2).map { |state, path| [state.to_s.split, path.to_s] }
+    end
+
+    # O(n) time in the changes.
+    #: (Array[[Array[String], String]] changes, Incoming incoming) -> void
+    def check_incoming(changes, incoming)
+      refused = changes.filter_map { |state, path| path unless incoming.allow?(state.fetch(1), path) }
+      return if refused.empty?
+
+      raise Error, "#{@folder}: others changed #{listed(refused)}, and only #{incoming} are taken over. The changes here are " \
+                   "committed and not pushed. Read git diff HEAD...@{upstream}, and run git merge to take all of it over."
     end
 
     # A merge leaves the folder of a submodule as it is, and the next run would send that as a change made here.
