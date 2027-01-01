@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.0
+
+- `claude_rb sync FOLDER INCOMING...` and `Sync.new(folder, incoming: [...])` limit what `remote: merge` takes over from others: new and changed plain files below the named folders, and deletions there. With `!NAME`, a file or folder of this name is refused there at any depth, in any letter case and with its accents as one character or as two, such as in `claude_rb sync notes inbox '!settings.json'`. Any other change, a new or changed link or submodule, and a name that a system can read as another one are refused before a file changes, and the message names up to ten of the paths. Without these arguments, everything is merged as before. `Incoming` is the class of the rule.
+- `claude_rb backup` to an empty remote with another object format than the clone names the problem in one line, without the push command. `Backup.new(folder, remote).run` raises `Repository::Error` there in place of `Command::Failure`, and so does a push whose remote cannot be read after it.
+
 ## 0.16.0
 
 - `claude_rb backup` keeps a branch that was rebased or amended after the last backup, or that is behind the one on the remote: it goes out as `rewritten/BRANCH`, beside the earlier `BRANCH`, without force. Before, the remote refused it. A branch whose copy cannot lie beside a local branch, such as one named `rewritten`, is named, and the others still go out.
